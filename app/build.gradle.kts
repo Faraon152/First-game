@@ -21,9 +21,6 @@ android {
 
     val hasGoogleServices = file("google-services.json").exists()
     buildConfigField("boolean", "CLOUD_AUTH_ENABLED", hasGoogleServices.toString())
-    if (!hasGoogleServices) {
-      resValue("string", "default_web_client_id", "")
-    }
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
