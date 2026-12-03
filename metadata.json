@@ -1,0 +1,6 @@
+{
+  "name": "Врата Пепла",
+  "description": "Мрачный тактический экшен-RPG с замедлением времени, руническими стражами и обороной врат",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,174 @@
+{
+  "entities": {
+    "WardenProfile": {
+      "title": "WardenProfile",
+      "description": "Persistent player progression, currency, upgrades, and combat records for Врата Пепла.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the profile owner."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Warden display title (1-40 characters)."
+        },
+        "ashShards": {
+          "type": "integer",
+          "description": "Persistent Ash Shards earned from expeditions and spent on upgrades."
+        },
+        "bestWave": {
+          "type": "integer",
+          "description": "Highest wave survived across all expeditions."
+        },
+        "bestScore": {
+          "type": "integer",
+          "description": "Highest expedition score achieved."
+        },
+        "totalKills": {
+          "type": "integer",
+          "description": "Cumulative enemies vanquished."
+        },
+        "totalRuns": {
+          "type": "integer",
+          "description": "Cumulative expeditions completed."
+        },
+        "bladeLevel": {
+          "type": "integer",
+          "description": "Spectral Blade upgrade tier (1-10)."
+        },
+        "chronoLevel": {
+          "type": "integer",
+          "description": "Chrono-Shift time dilation upgrade tier (1-10)."
+        },
+        "wardLevel": {
+          "type": "integer",
+          "description": "Runic Sentry upgrade tier (1-10)."
+        },
+        "vitalityLevel": {
+          "type": "integer",
+          "description": "Warden and Gate integrity tier (1-10)."
+        },
+        "activeAspect": {
+          "type": "string",
+          "enum": ["REAPER", "CHRONO", "OBELISK"],
+          "description": "Equipped combat aspect."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last profile update (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "ashShards",
+        "bestWave",
+        "bestScore",
+        "totalKills",
+        "totalRuns",
+        "bladeLevel",
+        "chronoLevel",
+        "wardLevel",
+        "vitalityLevel",
+        "activeAspect",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ExpeditionRun": {
+      "title": "ExpeditionRun",
+      "description": "Immutable chronicle entry for a completed or fallen expedition run.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the run owner."
+        },
+        "sectorName": {
+          "type": "string",
+          "description": "Arena sector name (1-60 characters)."
+        },
+        "aspectUsed": {
+          "type": "string",
+          "enum": ["REAPER", "CHRONO", "OBELISK"],
+          "description": "Combat aspect used in the expedition."
+        },
+        "outcome": {
+          "type": "string",
+          "enum": ["VICTORY", "DEFEAT"],
+          "description": "Final expedition outcome."
+        },
+        "waveReached": {
+          "type": "integer",
+          "description": "Highest wave reached in this run."
+        },
+        "score": {
+          "type": "integer",
+          "description": "Final run score."
+        },
+        "kills": {
+          "type": "integer",
+          "description": "Total foes defeated in this run."
+        },
+        "chronoKills": {
+          "type": "integer",
+          "description": "Foes defeated while Chrono-Shift slow-motion was active."
+        },
+        "sentriesBuilt": {
+          "type": "integer",
+          "description": "Runic sentries deployed during this run."
+        },
+        "shardsEarned": {
+          "type": "integer",
+          "description": "Ash Shards awarded for this run."
+        },
+        "durationSec": {
+          "type": "integer",
+          "description": "Expedition duration in seconds."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the run was recorded (FieldValue.serverTimestamp())."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the run was recorded (FieldValue.serverTimestamp())."
+        }
+      },
+      "required": [
+        "userId",
+        "sectorName",
+        "aspectUsed",
+        "outcome",
+        "waveReached",
+        "score",
+        "kills",
+        "chronoKills",
+        "sentriesBuilt",
+        "shardsEarned",
+        "durationSec",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/WardenProfile" },
+      "description": "Authenticated user's persistent Warden profile and upgrade tiers."
+    },
+    "/users/{userId}/runs/{runId}": {
+      "schema": { "$ref": "#/entities/ExpeditionRun" },
+      "description": "User-scoped expedition run history and high-score log."
+    }
+  }
+}

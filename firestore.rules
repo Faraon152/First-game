@@ -1,0 +1,145 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Reusable primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidAspect(aspect) {
+      return aspect in ['REAPER', 'CHRONO', 'OBELISK'];
+    }
+
+    function isValidWardenProfile(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 &&
+             data.userId.size() <= 128 &&
+             data.displayName is string &&
+             data.displayName.size() >= 1 &&
+             data.displayName.size() <= 40 &&
+             data.ashShards is int && data.ashShards >= 0 && data.ashShards <= 100000000 &&
+             data.bestWave is int && data.bestWave >= 0 && data.bestWave <= 9999 &&
+             data.bestScore is int && data.bestScore >= 0 && data.bestScore <= 100000000 &&
+             data.totalKills is int && data.totalKills >= 0 && data.totalKills <= 100000000 &&
+             data.totalRuns is int && data.totalRuns >= 0 && data.totalRuns <= 1000000 &&
+             data.bladeLevel is int && data.bladeLevel >= 1 && data.bladeLevel <= 10 &&
+             data.chronoLevel is int && data.chronoLevel >= 1 && data.chronoLevel <= 10 &&
+             data.wardLevel is int && data.wardLevel >= 1 && data.wardLevel <= 10 &&
+             data.vitalityLevel is int && data.vitalityLevel >= 1 && data.vitalityLevel <= 10 &&
+             data.activeAspect is string &&
+             data.activeAspect.size() <= 20 &&
+             isValidAspect(data.activeAspect) &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidExpeditionRun(data) {
+      return data.userId is string &&
+             data.userId.size() >= 1 &&
+             data.userId.size() <= 128 &&
+             data.sectorName is string &&
+             data.sectorName.size() >= 1 &&
+             data.sectorName.size() <= 60 &&
+             data.aspectUsed is string &&
+             data.aspectUsed.size() <= 20 &&
+             isValidAspect(data.aspectUsed) &&
+             data.outcome is string &&
+             data.outcome.size() <= 20 &&
+             data.outcome in ['VICTORY', 'DEFEAT'] &&
+             data.waveReached is int && data.waveReached >= 1 && data.waveReached <= 9999 &&
+             data.score is int && data.score >= 0 && data.score <= 100000000 &&
+             data.kills is int && data.kills >= 0 && data.kills <= 1000000 &&
+             data.chronoKills is int && data.chronoKills >= 0 && data.chronoKills <= 1000000 &&
+             data.sentriesBuilt is int && data.sentriesBuilt >= 0 && data.sentriesBuilt <= 10000 &&
+             data.shardsEarned is int && data.shardsEarned >= 0 && data.shardsEarned <= 10000000 &&
+             data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 86400 &&
+             data.createdAt is timestamp &&
+             data.createdAt <= request.time &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'ashShards', 'bestWave', 'bestScore',
+                         'totalKills', 'totalRuns', 'bladeLevel', 'chronoLevel',
+                         'wardLevel', 'vitalityLevel', 'activeAspect', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'ashShards', 'bestWave', 'bestScore',
+                         'totalKills', 'totalRuns', 'bladeLevel', 'chronoLevel',
+                         'wardLevel', 'vitalityLevel', 'activeAspect', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidWardenProfile(incoming());
+
+      allow update: if isOwner(userId) &&
+                       isValidId(userId) &&
+                       isValidWardenProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'displayName', 'ashShards', 'bestWave', 'bestScore',
+                         'totalKills', 'totalRuns', 'bladeLevel', 'chronoLevel',
+                         'wardLevel', 'vitalityLevel', 'activeAspect', 'updatedAt'
+                       ]);
+
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      match /runs/{runId} {
+        allow get: if isOwner(userId) && isValidId(runId);
+        allow list: if isOwner(userId);
+
+        allow create: if isOwner(userId) &&
+                         isValidId(userId) &&
+                         isValidId(runId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'sectorName', 'aspectUsed', 'outcome',
+                           'waveReached', 'score', 'kills', 'chronoKills',
+                           'sentriesBuilt', 'shardsEarned', 'durationSec',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'sectorName', 'aspectUsed', 'outcome',
+                           'waveReached', 'score', 'kills', 'chronoKills',
+                           'sentriesBuilt', 'shardsEarned', 'durationSec',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidExpeditionRun(incoming());
+
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(runId);
+      }
+    }
+  }
+}
