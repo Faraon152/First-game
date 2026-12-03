@@ -131,7 +131,8 @@ enum class SanctuaryTab(
 @Composable
 fun SanctuaryScreen(
     viewModel: SanctuaryViewModel,
-    onLaunchExpedition: (SectorConfig, WardenProfile) -> Unit
+    onLaunchExpedition: (SectorConfig, WardenProfile) -> Unit,
+    onExitOfflineMode: () -> Unit
 ) {
     val profileUiState by viewModel.profileState.collectAsStateWithLifecycle()
     val runsUiState by viewModel.runsState.collectAsStateWithLifecycle()
@@ -305,7 +306,9 @@ fun SanctuaryScreen(
                                         )
                                         SanctuaryTab.PROFILE -> ProfileTabContent(
                                             profile = profile,
-                                            onRename = viewModel::updateDisplayName
+                                            isCloudBacked = viewModel.isCloudBacked,
+                                            onRename = viewModel::updateDisplayName,
+                                            onExitOfflineMode = onExitOfflineMode
                                         )
                                     }
                                 }
@@ -913,12 +916,16 @@ private fun ChronicleTabContent(
 @Composable
 private fun ProfileTabContent(
     profile: WardenProfile,
-    onRename: (String) -> Unit
+    isCloudBacked: Boolean,
+    onRename: (String) -> Unit,
+    onExitOfflineMode: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
-    val userEmail = Firebase.auth.currentUser?.email
+    val userEmail = remember(isCloudBacked) {
+        if (isCloudBacked) Firebase.auth.currentUser?.email else null
+    }
 
     var showRenameDialog by remember { mutableStateOf(false) }
     var draftName by remember(profile.displayName) { mutableStateOf(profile.displayName) }
@@ -992,15 +999,13 @@ private fun ProfileTabContent(
                             style = MaterialTheme.typography.headlineMedium,
                             color = ParchmentIvory
                         )
-                        if (!userEmail.isNullOrBlank()) {
-                            Text(
-                                text = userEmail,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MistGray,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Text(
+                            text = if (!userEmail.isNullOrBlank()) userEmail else "Локальное сохранение (без Google)",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MistGray,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                         Text(
                             text = "Мощь Хранителя: ${profile.powerRating()}",
                             style = MaterialTheme.typography.labelLarge,
@@ -1043,10 +1048,14 @@ private fun ProfileTabContent(
             Spacer(Modifier.height(8.dp))
             OutlinedButton(
                 onClick = {
-                    signOutUser(
-                        credentialManager = credentialManager,
-                        scope = scope
-                    )
+                    if (isCloudBacked) {
+                        signOutUser(
+                            credentialManager = credentialManager,
+                            scope = scope
+                        )
+                    } else {
+                        onExitOfflineMode()
+                    }
                 },
                 border = BorderStroke(1.dp, CrimsonEmber.copy(alpha = 0.7f)),
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonEmber),
@@ -1058,7 +1067,10 @@ private fun ProfileTabContent(
             ) {
                 Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text(stringResource(id = R.string.sign_out), fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = stringResource(id = if (isCloudBacked) R.string.sign_out else R.string.switch_entry_mode),
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         }
     }

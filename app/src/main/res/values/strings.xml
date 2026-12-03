@@ -1,12 +1,14 @@
 <resources>
     <string name="app_name">Врата Пепла</string>
     <string name="auth_subtitle">Мрачный тактический экшен-RPG с замедлением времени и обороной рубежей</string>
-    <string name="auth_sign_in_google">Войти через Google</string>
-    <string name="auth_sync_hint">Ваш прогресс Хранителя, таланты и рекорды экспедиций сохраняются в облаке.</string>
+    <string name="auth_play_offline">Играть без Google (локально)</string>
+    <string name="auth_sign_in_google">Войти через Google (облако)</string>
+    <string name="auth_sync_hint">В локальном режиме прогресс хранится в памяти устройства. Google-вход синхронизирует сохранения в облаке.</string>
     <string name="tab_citadel">Цитадель</string>
     <string name="tab_forge">Кузница</string>
     <string name="tab_chronicle">Хроника</string>
     <string name="tab_profile">Профиль</string>
     <string name="cta_enter_battle">НАЧАТЬ ЭКСПЕДИЦИЮ</string>
     <string name="sign_out">Выйти из аккаунта</string>
+    <string name="switch_entry_mode">Сменить режим входа</string>
 </resources>

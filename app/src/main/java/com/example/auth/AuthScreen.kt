@@ -29,12 +29,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -58,6 +60,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
+import com.example.BuildConfig
 import com.example.R
 import com.example.ui.theme.BorderRune
 import com.example.ui.theme.CharcoalStone
@@ -65,36 +68,46 @@ import com.example.ui.theme.CrimsonEmber
 import com.example.ui.theme.EmberGlow
 import com.example.ui.theme.MistGray
 import com.example.ui.theme.MoltenAmber
+import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.ParchmentIvory
 import com.example.ui.theme.SpectralCyan
+import com.google.firebase.FirebaseApp
 import kotlin.math.sin
 
 @Composable
 fun AuthScreen(
-    onAuthSuccess: () -> Unit
+    onAuthSuccess: () -> Unit,
+    onContinueOffline: () -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val cloudEnabled = remember(context) {
+        BuildConfig.CLOUD_AUTH_ENABLED && FirebaseApp.getApps(context).isNotEmpty()
+    }
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
     var isLoading by remember { mutableStateOf(false) }
-    var isCheckingAutoSignIn by remember { mutableStateOf(true) }
+    var isCheckingAutoSignIn by remember { mutableStateOf(cloudEnabled) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
-        attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            scope = scope,
-            onAuthSuccess = {
-                isCheckingAutoSignIn = false
-                onAuthSuccess()
-            },
-            onUnauthenticated = {
-                isCheckingAutoSignIn = false
-            }
-        )
+    LaunchedEffect(cloudEnabled) {
+        if (cloudEnabled) {
+            attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                scope = scope,
+                onAuthSuccess = {
+                    isCheckingAutoSignIn = false
+                    onAuthSuccess()
+                },
+                onUnauthenticated = {
+                    isCheckingAutoSignIn = false
+                }
+            )
+        } else {
+            isCheckingAutoSignIn = false
+        }
     }
 
     val infiniteTransition = rememberInfiniteTransition(label = "embers")
@@ -120,7 +133,6 @@ fun AuthScreen(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Cinematic chiaroscuro vignette + drifting ember particles
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -128,7 +140,7 @@ fun AuthScreen(
                     Brush.verticalGradient(
                         0.0f to ObsidianVoid.copy(alpha = 0.55f),
                         0.38f to ObsidianVoid.copy(alpha = 0.28f),
-                        0.72f to ObsidianVoid.copy(alpha = 0.86f),
+                        0.72f to ObsidianVoid.copy(alpha = 0.88f),
                         1.0f to ObsidianVoid
                     )
                 )
@@ -160,7 +172,6 @@ fun AuthScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.SpaceBetween
         ) {
-            // Top atmospheric badge
             Surface(
                 color = CharcoalStone.copy(alpha = 0.78f),
                 shape = RoundedCornerShape(24.dp),
@@ -185,7 +196,6 @@ fun AuthScreen(
                 }
             }
 
-            // Bottom editorial title + pillars + sign-in CTA
             Column(
                 modifier = Modifier.widthIn(max = 520.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
@@ -204,9 +214,8 @@ fun AuthScreen(
                     textAlign = TextAlign.Center
                 )
 
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(18.dp))
 
-                // Feature pillars strip
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -225,7 +234,7 @@ fun AuthScreen(
                     )
                 }
 
-                Spacer(Modifier.height(20.dp))
+                Spacer(Modifier.height(18.dp))
 
                 if (errorMessage != null) {
                     Surface(
@@ -246,63 +255,91 @@ fun AuthScreen(
                     }
                 }
 
+                // Primary zero-friction entry: Play without Google (local Room DB)
                 Button(
-                    onClick = {
-                        errorMessage = null
-                        isLoading = true
-                        onGoogleSignInClicked(
-                            context = context,
-                            credentialManager = credentialManager,
-                            scope = scope,
-                            onAuthSuccess = {
-                                isLoading = false
-                                onAuthSuccess()
-                            },
-                            onAuthError = { msg ->
-                                isLoading = false
-                                errorMessage = msg
-                            },
-                            onAuthCancelled = {
-                                isLoading = false
-                            }
-                        )
-                    },
-                    enabled = !isLoading && !isCheckingAutoSignIn,
+                    onClick = onContinueOffline,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MoltenAmber,
-                        contentColor = ObsidianVoid,
-                        disabledContainerColor = MoltenAmber.copy(alpha = 0.45f)
+                        contentColor = ObsidianVoid
                     ),
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(56.dp)
-                        .testTag("google_sign_in_button")
+                        .height(54.dp)
+                        .testTag("play_offline_button")
                 ) {
-                    if (isLoading || isCheckingAutoSignIn) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(22.dp),
-                            color = ObsidianVoid,
-                            strokeWidth = 2.5.dp
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            text = if (isCheckingAutoSignIn) "ПРОВЕРКА СЕССИИ..." else "ПОДКЛЮЧЕНИЕ...",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Filled.AccountCircle,
-                            contentDescription = null,
-                            modifier = Modifier.size(22.dp)
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = stringResource(id = R.string.auth_sign_in_google),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
+                    Icon(
+                        imageVector = Icons.Filled.PlayArrow,
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = stringResource(id = R.string.auth_play_offline),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                if (cloudEnabled) {
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = {
+                            errorMessage = null
+                            isLoading = true
+                            onGoogleSignInClicked(
+                                context = context,
+                                credentialManager = credentialManager,
+                                scope = scope,
+                                onAuthSuccess = {
+                                    isLoading = false
+                                    onAuthSuccess()
+                                },
+                                onAuthError = { msg ->
+                                    isLoading = false
+                                    errorMessage = msg
+                                },
+                                onAuthCancelled = {
+                                    isLoading = false
+                                }
+                            )
+                        },
+                        enabled = !isLoading && !isCheckingAutoSignIn,
+                        border = BorderStroke(1.dp, SpectralCyan.copy(alpha = 0.65f)),
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = ObsidianSurface.copy(alpha = 0.78f),
+                            contentColor = ParchmentIvory
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("google_sign_in_button")
+                    ) {
+                        if (isLoading || isCheckingAutoSignIn) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                color = SpectralCyan,
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = if (isCheckingAutoSignIn) "ПРОВЕРКА СЕССИИ..." else "ПОДКЛЮЧЕНИЕ...",
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.AccountCircle,
+                                contentDescription = null,
+                                tint = SpectralCyan,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = stringResource(id = R.string.auth_sign_in_google),
+                                style = MaterialTheme.typography.titleMedium
+                            )
+                        }
                     }
                 }
 

@@ -6,13 +6,11 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.CombatAspect
 import com.example.data.ExpeditionRun
 import com.example.data.GAME_SECTORS
+import com.example.data.GameProgressRepository
 import com.example.data.SectorConfig
 import com.example.data.TalentType
 import com.example.data.WardenProfile
-import com.example.data.WardenRepository
 import com.example.game.RunSummary
-import com.google.firebase.Firebase
-import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,11 +29,13 @@ sealed interface UiState<out T> {
 }
 
 class SanctuaryViewModel(
-    private val repository: WardenRepository,
-    private val currentUserId: String
+    private val repository: GameProgressRepository,
+    defaultDisplayName: String
 ) : ViewModel() {
 
-    val profileState: StateFlow<UiState<WardenProfile?>> = repository.observeProfile(currentUserId)
+    val isCloudBacked: Boolean = repository.isCloudBacked
+
+    val profileState: StateFlow<UiState<WardenProfile?>> = repository.observeProfile()
         .map<WardenProfile?, UiState<WardenProfile?>> { UiState.Success(it) }
         .catch { error ->
             val firestoreError = generateSequence(error) { it.cause }
@@ -52,7 +52,7 @@ class SanctuaryViewModel(
             initialValue = UiState.Loading
         )
 
-    val runsState: StateFlow<UiState<List<ExpeditionRun>>> = repository.observeRuns(currentUserId)
+    val runsState: StateFlow<UiState<List<ExpeditionRun>>> = repository.observeRuns()
         .map<List<ExpeditionRun>, UiState<List<ExpeditionRun>>> { UiState.Success(it) }
         .catch { error ->
             val firestoreError = generateSequence(error) { it.cause }
@@ -77,8 +77,7 @@ class SanctuaryViewModel(
 
     init {
         viewModelScope.launch {
-            val defaultName = Firebase.auth.currentUser?.displayName ?: "Хранитель Врат"
-            repository.ensureProfile(currentUserId, defaultName).onFailure { err ->
+            repository.ensureProfile(defaultDisplayName).onFailure { err ->
                 _actionStatusMessage.value = err.localizedMessage ?: "Ошибка инициализации профиля"
             }
         }
@@ -94,7 +93,7 @@ class SanctuaryViewModel(
 
     fun selectAspect(aspect: CombatAspect) {
         viewModelScope.launch {
-            repository.setAspect(currentUserId, aspect).onFailure { err ->
+            repository.setAspect(aspect).onFailure { err ->
                 _actionStatusMessage.value = err.localizedMessage ?: "Не удалось сменить аспект"
             }
         }
@@ -102,7 +101,7 @@ class SanctuaryViewModel(
 
     fun upgradeTalent(talent: TalentType, currentProfile: WardenProfile) {
         viewModelScope.launch {
-            repository.upgradeTalent(currentUserId, talent, currentProfile)
+            repository.upgradeTalent(talent, currentProfile)
                 .onSuccess {
                     _actionStatusMessage.value = "${talent.titleRu} усилен!"
                 }
@@ -114,7 +113,7 @@ class SanctuaryViewModel(
 
     fun updateDisplayName(newName: String) {
         viewModelScope.launch {
-            repository.updateDisplayName(currentUserId, newName)
+            repository.updateDisplayName(newName)
                 .onSuccess {
                     _actionStatusMessage.value = "Имя Хранителя обновлено"
                 }
@@ -131,7 +130,6 @@ class SanctuaryViewModel(
     ) {
         viewModelScope.launch {
             repository.recordExpeditionResult(
-                userId = currentUserId,
                 currentProfile = currentProfile,
                 sectorName = sector.nameRu,
                 aspectUsed = currentProfile.aspectEnum(),
@@ -151,7 +149,7 @@ class SanctuaryViewModel(
 
     fun deleteRun(runId: String) {
         viewModelScope.launch {
-            repository.deleteRun(currentUserId, runId).onFailure { err ->
+            repository.deleteRun(runId).onFailure { err ->
                 _actionStatusMessage.value = err.localizedMessage ?: "Не удалось удалить запись"
             }
         }

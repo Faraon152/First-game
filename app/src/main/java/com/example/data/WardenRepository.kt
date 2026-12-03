@@ -20,15 +20,21 @@ import java.util.UUID
 
 class WardenRepository(
     private val db: FirebaseFirestore,
+    private val currentUserId: String,
     private val auth: FirebaseAuth = Firebase.auth
-) {
-    private fun requireUserId(): String =
-        auth.currentUser?.uid
-            ?: throw IllegalStateException("Требуется авторизация через Google.")
+) : GameProgressRepository {
 
-    fun observeProfile(userId: String): Flow<WardenProfile?> = flow {
+    override val isCloudBacked: Boolean = true
+
+    private fun requireUserId(): String {
+        val uid = auth.currentUser?.uid
+            ?: throw IllegalStateException("Требуется авторизация через Google.")
+        check(uid == currentUserId) { "Идентификатор пользователя не совпадает." }
+        return uid
+    }
+
+    override fun observeProfile(): Flow<WardenProfile?> = flow {
         val uid = requireUserId()
-        check(uid == userId) { "Идентификатор пользователя не совпадает." }
         val path = "users/$uid"
         emitAll(
             db.collection("users").document(uid)
@@ -54,9 +60,8 @@ class WardenRepository(
         )
     }
 
-    fun observeRuns(userId: String): Flow<List<ExpeditionRun>> = flow {
+    override fun observeRuns(): Flow<List<ExpeditionRun>> = flow {
         val uid = requireUserId()
-        check(uid == userId) { "Идентификатор пользователя не совпадает." }
         val path = "users/$uid/runs"
         emitAll(
             db.collection("users").document(uid).collection("runs")
@@ -83,11 +88,10 @@ class WardenRepository(
         )
     }
 
-    suspend fun ensureProfile(userId: String, defaultDisplayName: String): Result<Unit> {
-        val path = "users/$userId"
+    override suspend fun ensureProfile(defaultDisplayName: String): Result<Unit> {
+        val path = "users/$currentUserId"
         return try {
             val uid = requireUserId()
-            check(uid == userId)
             val docRef = db.collection("users").document(uid)
             val existing = docRef.get().await()
             if (!existing.exists()) {
@@ -119,15 +123,13 @@ class WardenRepository(
         }
     }
 
-    suspend fun upgradeTalent(
-        userId: String,
+    override suspend fun upgradeTalent(
         talent: TalentType,
         currentProfile: WardenProfile
     ): Result<Unit> {
-        val path = "users/$userId"
+        val path = "users/$currentUserId"
         return try {
             val uid = requireUserId()
-            check(uid == userId)
             val currentLvl = currentProfile.talentLevel(talent)
             require(currentLvl < talent.maxLevel) { "Талант уже максимального уровня." }
             val cost = talent.upgradeCost(currentLvl)
@@ -156,11 +158,10 @@ class WardenRepository(
         }
     }
 
-    suspend fun setAspect(userId: String, aspect: CombatAspect): Result<Unit> {
-        val path = "users/$userId"
+    override suspend fun setAspect(aspect: CombatAspect): Result<Unit> {
+        val path = "users/$currentUserId"
         return try {
             val uid = requireUserId()
-            check(uid == userId)
             db.collection("users").document(uid).update(
                 mapOf(
                     "activeAspect" to aspect.name,
@@ -176,11 +177,10 @@ class WardenRepository(
         }
     }
 
-    suspend fun updateDisplayName(userId: String, newName: String): Result<Unit> {
-        val path = "users/$userId"
+    override suspend fun updateDisplayName(newName: String): Result<Unit> {
+        val path = "users/$currentUserId"
         return try {
             val uid = requireUserId()
-            check(uid == userId)
             val cleaned = newName.trim()
             require(cleaned.isNotEmpty() && cleaned.length <= 40) {
                 "Имя должно быть от 1 до 40 символов."
@@ -200,8 +200,7 @@ class WardenRepository(
         }
     }
 
-    suspend fun recordExpeditionResult(
-        userId: String,
+    override suspend fun recordExpeditionResult(
         currentProfile: WardenProfile,
         sectorName: String,
         aspectUsed: CombatAspect,
@@ -215,10 +214,9 @@ class WardenRepository(
         durationSec: Int
     ): Result<Unit> {
         val runId = "run_${UUID.randomUUID().toString().replace("-", "").take(16)}"
-        val runPath = "users/$userId/runs/$runId"
+        val runPath = "users/$currentUserId/runs/$runId"
         return try {
             val uid = requireUserId()
-            check(uid == userId)
             val safeSector = sectorName.trim().ifBlank { "Бастион Пепла" }.take(60)
             val safeOutcome = if (victory) "VICTORY" else "DEFEAT"
             val safeWave = waveReached.coerceIn(1, 9999).toLong()
@@ -277,11 +275,10 @@ class WardenRepository(
         }
     }
 
-    suspend fun deleteRun(userId: String, runId: String): Result<Unit> {
-        val path = "users/$userId/runs/$runId"
+    override suspend fun deleteRun(runId: String): Result<Unit> {
+        val path = "users/$currentUserId/runs/$runId"
         return try {
             val uid = requireUserId()
-            check(uid == userId)
             require(runId.isNotBlank())
             db.collection("users").document(uid).collection("runs").document(runId).delete().await()
             Result.success(Unit)

@@ -6,6 +6,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -16,9 +17,9 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -172,11 +173,6 @@ fun GameArenaScreen(
             TopCombatHud(
                 tick = tickCounter,
                 sim = sim,
-                autoFire = autoFireState,
-                onToggleAutoFire = {
-                    autoFireState = !autoFireState
-                    sim.autoFireEnabled = autoFireState
-                },
                 onPauseClick = { isPaused = true }
             )
 
@@ -341,6 +337,7 @@ fun GameArenaScreen(
             BottomTacticalDock(
                 tick = tickCounter,
                 sim = sim,
+                autoFire = autoFireState,
                 selectedSentry = selectedSentry,
                 reclaimMode = reclaimMode,
                 onSelectSentry = { type ->
@@ -352,6 +349,10 @@ fun GameArenaScreen(
                     reclaimMode = !reclaimMode
                 },
                 onAttack = { sim.triggerPrimaryAttack() },
+                onSetAutoFire = { enabled ->
+                    autoFireState = enabled
+                    sim.autoFireEnabled = enabled
+                },
                 onDash = { sim.triggerDash() },
                 onToggleChrono = { sim.toggleChrono() },
                 onNova = { sim.triggerNova() }
@@ -532,8 +533,6 @@ private fun SummaryStatBox(label: String, value: String, color: Color, modifier:
 private fun TopCombatHud(
     tick: Int,
     sim: GameSimulation,
-    autoFire: Boolean,
-    onToggleAutoFire: () -> Unit,
     onPauseClick: () -> Unit
 ) {
     @Suppress("UNUSED_EXPRESSION")
@@ -581,35 +580,17 @@ private fun TopCombatHud(
                     }
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Surface(
-                        color = if (autoFire) MoltenAmber.copy(alpha = 0.2f) else AshSlate,
-                        shape = RoundedCornerShape(8.dp),
-                        border = BorderStroke(1.dp, if (autoFire) MoltenAmber else BorderRune),
-                        modifier = Modifier
-                            .clickable(onClick = onToggleAutoFire)
-                            .testTag("toggle_autofire_chip")
-                    ) {
-                        Text(
-                            text = if (autoFire) "АВТО" else "РУЧН",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (autoFire) MoltenAmber else MistGray,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(4.dp))
-                    IconButton(
-                        onClick = onPauseClick,
-                        modifier = Modifier
-                            .size(40.dp)
-                            .testTag("pause_battle_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Pause,
-                            contentDescription = "Пауза",
-                            tint = ParchmentIvory
-                        )
-                    }
+                IconButton(
+                    onClick = onPauseClick,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("pause_battle_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Pause,
+                        contentDescription = "Пауза",
+                        tint = ParchmentIvory
+                    )
                 }
             }
 
@@ -670,11 +651,13 @@ private fun HudBar(label: String, progress: Float, color: Color, modifier: Modif
 private fun BottomTacticalDock(
     tick: Int,
     sim: GameSimulation,
+    autoFire: Boolean,
     selectedSentry: SentryType?,
     reclaimMode: Boolean,
     onSelectSentry: (SentryType) -> Unit,
     onToggleReclaim: () -> Unit,
     onAttack: () -> Unit,
+    onSetAutoFire: (Boolean) -> Unit,
     onDash: () -> Unit,
     onToggleChrono: () -> Unit,
     onNova: () -> Unit
@@ -693,21 +676,21 @@ private fun BottomTacticalDock(
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Active Combat Abilities Row (Time Recoil + Dash + Nova + Slash)
+            // Active Combat Abilities Row (Time Recoil + Dash + Nova + Combined Strike/Auto Toggle)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ActionAbilityButton(
-                    label = if (sim.chronoActive) "СТОП ХРОНО" else "ХРОНО-СДВИГ",
+                    label = if (sim.chronoActive) "СТОП" else "ХРОНО",
                     icon = Icons.Filled.Timelapse,
                     accent = SpectralCyan,
                     active = sim.chronoActive,
                     enabled = sim.chronoActive || sim.chronoEnergy >= 22f,
                     onClick = onToggleChrono,
                     modifier = Modifier
-                        .weight(1.25f)
+                        .weight(1.05f)
                         .testTag("chrono_shift_button")
                 )
                 ActionAbilityButton(
@@ -718,7 +701,7 @@ private fun BottomTacticalDock(
                     enabled = sim.dashCooldown <= 0f,
                     onClick = onDash,
                     modifier = Modifier
-                        .weight(0.95f)
+                        .weight(0.9f)
                         .testTag("dash_button")
                 )
                 val novaReady = sim.novaCharge >= sim.novaMaxCharge
@@ -730,26 +713,15 @@ private fun BottomTacticalDock(
                     enabled = novaReady,
                     onClick = onNova,
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(0.95f)
                         .testTag("nova_button")
                 )
-                Button(
-                    onClick = onAttack,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MoltenAmber,
-                        contentColor = ObsidianVoid
-                    ),
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp),
-                    modifier = Modifier
-                        .weight(1.1f)
-                        .height(48.dp)
-                        .testTag("strike_button")
-                ) {
-                    Icon(Icons.Filled.FlashOn, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("УДАР", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold)
-                }
+                StrikeAutoToggleButton(
+                    autoFire = autoFire,
+                    onAttack = onAttack,
+                    onSetAutoFire = onSetAutoFire,
+                    modifier = Modifier.weight(1.55f)
+                )
             }
 
             // PvZ Sentry Summon Row
@@ -864,6 +836,106 @@ private fun ActionAbilityButton(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+        }
+    }
+}
+
+@Composable
+private fun StrikeAutoToggleButton(
+    autoFire: Boolean,
+    onAttack: () -> Unit,
+    onSetAutoFire: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val strikeBg by animateColorAsState(
+        targetValue = if (!autoFire) MoltenAmber else CharcoalStone,
+        label = "strikeBg"
+    )
+    val autoBg by animateColorAsState(
+        targetValue = if (autoFire) SpectralCyan else CharcoalStone,
+        label = "autoBg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (autoFire) SpectralCyan else MoltenAmber,
+        label = "strikeAutoBorder"
+    )
+
+    Surface(
+        color = CharcoalStone,
+        shape = RoundedCornerShape(12.dp),
+        border = BorderStroke(1.5.dp, borderColor),
+        modifier = modifier.height(48.dp)
+    ) {
+        Row(modifier = Modifier.fillMaxSize()) {
+            // Manual Strike segment: taps strike immediately (and switch off Auto if active)
+            Row(
+                modifier = Modifier
+                    .weight(1.08f)
+                    .fillMaxHeight()
+                    .background(strikeBg)
+                    .clickable {
+                        if (autoFire) {
+                            onSetAutoFire(false)
+                        }
+                        onAttack()
+                    }
+                    .padding(horizontal = 6.dp)
+                    .testTag("strike_button"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.FlashOn,
+                    contentDescription = "Удар",
+                    tint = if (!autoFire) ObsidianVoid else MoltenAmber,
+                    modifier = Modifier.size(15.dp)
+                )
+                Spacer(Modifier.width(2.dp))
+                Text(
+                    text = "УДАР",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (!autoFire) ObsidianVoid else ParchmentIvory,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .width(1.dp)
+                    .fillMaxHeight()
+                    .background(BorderRune)
+            )
+
+            // Auto-Attack toggle segment inside the same unified switch
+            Row(
+                modifier = Modifier
+                    .weight(0.92f)
+                    .fillMaxHeight()
+                    .background(autoBg)
+                    .clickable { onSetAutoFire(!autoFire) }
+                    .padding(horizontal = 6.dp)
+                    .testTag("toggle_autofire_chip"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(if (autoFire) ObsidianVoid else MistGray.copy(alpha = 0.45f))
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = "АВТО",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = if (autoFire) ObsidianVoid else MistGray,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
