@@ -86,40 +86,70 @@ enum class SentryType(
 data class SectorConfig(
     val id: String,
     val nameRu: String,
+    val difficultyLabelRu: String,
     val loreRu: String,
     val wavesCount: Int,
     val difficultyMultiplier: Float,
     val recommendedPower: Int,
-    val rewardMultiplier: Float
+    val rewardMultiplier: Float,
+    val bossTitleRu: String
 )
 
 val GAME_SECTORS = listOf(
     SectorConfig(
         id = "bastion_ash",
         nameRu = "Бастион Пепла",
+        difficultyLabelRu = "ЛЁГКАЯ",
         loreRu = "Внешний двор разрушенной цитадели. Идеально для калибровки клинка и рун.",
-        wavesCount = 5,
+        wavesCount = 6,
         difficultyMultiplier = 1.0f,
         recommendedPower = 1,
-        rewardMultiplier = 1.0f
+        rewardMultiplier = 1.0f,
+        bossTitleRu = "Страж Внешних Врат"
     ),
     SectorConfig(
         id = "chrono_hall",
         nameRu = "Зал Хроноса",
-        loreRu = "Разлом времени, где элитные стрелки открывают огонь сквозь туман.",
-        wavesCount = 7,
+        difficultyLabelRu = "СРЕДНЯЯ",
+        loreRu = "Разлом времени, где стрелки и подрывники атакуют сквозь туман.",
+        wavesCount = 8,
         difficultyMultiplier = 1.35f,
         recommendedPower = 4,
-        rewardMultiplier = 1.45f
+        rewardMultiplier = 1.45f,
+        bossTitleRu = "Архитектор Разлома"
     ),
     SectorConfig(
         id = "reaper_abyss",
         nameRu = "Бездна Жнеца",
-        loreRu = "Глубокий рубеж. Бронированные колоссы и Повелитель Врат идут на штурм.",
-        wavesCount = 10,
+        difficultyLabelRu = "ТЯЖЁЛАЯ",
+        loreRu = "Глубокий рубеж. Щитоносцы, призыватели и Повелитель Врат идут на штурм.",
+        wavesCount = 11,
         difficultyMultiplier = 1.75f,
         recommendedPower = 8,
-        rewardMultiplier = 2.0f
+        rewardMultiplier = 2.0f,
+        bossTitleRu = "Повелитель Врат"
+    ),
+    SectorConfig(
+        id = "ember_citadel",
+        nameRu = "Пепельный Предел",
+        difficultyLabelRu = "КОШМАР",
+        loreRu = "Огненное сердце крепости. Колоссы пепла и исказители прорывают оборону.",
+        wavesCount = 14,
+        difficultyMultiplier = 2.20f,
+        recommendedPower = 14,
+        rewardMultiplier = 2.7f,
+        bossTitleRu = "Владыка Пепла"
+    ),
+    SectorConfig(
+        id = "eternal_rift",
+        nameRu = "Вечный Разлом",
+        difficultyLabelRu = "ЛЕГЕНДА",
+        loreRu = "Предельная реальность за Вратами. Беспрерывный натиск всех элит и Абсолюта.",
+        wavesCount = 18,
+        difficultyMultiplier = 2.75f,
+        recommendedPower = 20,
+        rewardMultiplier = 3.6f,
+        bossTitleRu = "Абсолют Хроно-Врат"
     )
 )
 

@@ -28,6 +28,11 @@ sealed interface UiState<out T> {
     data class Error(val message: String) : UiState<Nothing>
 }
 
+data class ActiveBattleSession(
+    val sector: SectorConfig,
+    val profileSnapshot: WardenProfile
+)
+
 class SanctuaryViewModel(
     private val repository: GameProgressRepository,
     defaultDisplayName: String
@@ -72,6 +77,9 @@ class SanctuaryViewModel(
     private val _selectedSector = MutableStateFlow(GAME_SECTORS.first())
     val selectedSector: StateFlow<SectorConfig> = _selectedSector.asStateFlow()
 
+    private val _activeBattle = MutableStateFlow<ActiveBattleSession?>(null)
+    val activeBattle: StateFlow<ActiveBattleSession?> = _activeBattle.asStateFlow()
+
     private val _actionStatusMessage = MutableStateFlow<String?>(null)
     val actionStatusMessage: StateFlow<String?> = _actionStatusMessage.asStateFlow()
 
@@ -85,6 +93,14 @@ class SanctuaryViewModel(
 
     fun selectSector(sector: SectorConfig) {
         _selectedSector.value = sector
+    }
+
+    fun startBattle(sector: SectorConfig, profile: WardenProfile) {
+        _activeBattle.value = ActiveBattleSession(sector = sector, profileSnapshot = profile)
+    }
+
+    fun endBattle() {
+        _activeBattle.value = null
     }
 
     fun clearStatusMessage() {

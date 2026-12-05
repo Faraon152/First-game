@@ -47,11 +47,6 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private data class ActiveBattleSession(
-    val sector: SectorConfig,
-    val profileSnapshot: WardenProfile
-)
-
 private const val PREFS_ENTRY = "vrata_entry_prefs"
 private const val KEY_OFFLINE_MODE = "offline_mode_enabled"
 
@@ -147,29 +142,28 @@ private fun AuthenticatedGameRoot(
         }
     )
 
-    var activeBattle by remember { mutableStateOf<ActiveBattleSession?>(null) }
-
-    val battle = activeBattle
-    if (battle != null) {
+    val battle by sanctuaryViewModel.activeBattle.collectAsStateWithLifecycle()
+    val currentBattle = battle
+    if (currentBattle != null) {
         GameArenaScreen(
-            sector = battle.sector,
-            profile = battle.profileSnapshot,
+            sector = currentBattle.sector,
+            profile = currentBattle.profileSnapshot,
             onRunFinished = { summary ->
                 sanctuaryViewModel.recordRun(
-                    currentProfile = battle.profileSnapshot,
-                    sector = battle.sector,
+                    currentProfile = currentBattle.profileSnapshot,
+                    sector = currentBattle.sector,
                     summary = summary
                 )
             },
             onAbandonRun = {
-                activeBattle = null
+                sanctuaryViewModel.endBattle()
             }
         )
     } else {
         SanctuaryScreen(
             viewModel = sanctuaryViewModel,
             onLaunchExpedition = { sector, profile ->
-                activeBattle = ActiveBattleSession(sector = sector, profileSnapshot = profile)
+                sanctuaryViewModel.startBattle(sector = sector, profile = profile)
             },
             onExitOfflineMode = onExitOfflineMode
         )

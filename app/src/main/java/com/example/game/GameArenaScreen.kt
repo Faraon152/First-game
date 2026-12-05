@@ -16,6 +16,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -33,6 +34,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AcUnit
+import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Close
@@ -64,17 +66,8 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -98,11 +91,7 @@ import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.ParchmentIvory
 import com.example.ui.theme.SpectralCyan
-import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.hypot
-import kotlin.math.sin
-import kotlin.random.Random
 
 @Composable
 fun GameArenaScreen(
@@ -116,7 +105,9 @@ fun GameArenaScreen(
     var isPaused by remember { mutableStateOf(false) }
     var selectedSentry by remember { mutableStateOf<SentryType?>(null) }
     var reclaimMode by remember { mutableStateOf(false) }
+    var inspectedSentryId by remember { mutableStateOf<Int?>(null) }
     var autoFireState by remember { mutableStateOf(true) }
+    var doubleSpeedState by remember { mutableStateOf(false) }
     var reportedFinish by remember { mutableStateOf(false) }
 
     // Floating virtual joystick state (screen pixel space relative to canvas)
@@ -161,34 +152,49 @@ fun GameArenaScreen(
         }
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(ObsidianVoid)
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
+        val isLandscape = maxWidth > maxHeight * 1.15f
+
         Column(modifier = Modifier.fillMaxSize()) {
             // 1. TOP TACTICAL HUD
             TopCombatHud(
                 tick = tickCounter,
                 sim = sim,
+                doubleSpeed = doubleSpeedState,
+                isLandscape = isLandscape,
+                onToggleSpeed = {
+                    doubleSpeedState = !doubleSpeedState
+                    sim.doubleSpeedEnabled = doubleSpeedState
+                },
                 onPauseClick = { isPaused = true }
             )
 
-            // 2. LIVE ARENA CANVAS + TOUCH CONTROLLER
-            Box(
+            // 2. LIVE ARENA CANVAS + TOUCH CONTROLLER (aspect-balanced in landscape!)
+            BoxWithConstraints(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .border(
-                        width = 1.5.dp,
-                        color = if (sim.chronoActive) SpectralCyan.copy(alpha = 0.7f) else BorderRune,
-                        shape = RoundedCornerShape(14.dp)
-                    )
+                    .padding(horizontal = 8.dp, vertical = if (isLandscape) 2.dp else 4.dp),
+                contentAlignment = Alignment.Center
             ) {
+                val arenaWidth = if (isLandscape) minOf(maxWidth, maxHeight * 1.68f) else maxWidth
+                Box(
+                    modifier = Modifier
+                        .width(arenaWidth)
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(14.dp))
+                        .border(
+                            width = 1.5.dp,
+                            color = if (sim.chronoActive) SpectralCyan.copy(alpha = 0.7f) else BorderRune,
+                            shape = RoundedCornerShape(14.dp)
+                        )
+                ) {
                 Canvas(
                     modifier = Modifier
                         .fillMaxSize()
@@ -201,6 +207,7 @@ fun GameArenaScreen(
                                 val normY = down.position.y / h
 
                                 if (selectedSentry != null || reclaimMode) {
+                                    inspectedSentryId = null
                                     val cell = sim.gridCellAt(normX, normY)
                                     if (cell != null) {
                                         val placed = sim.tryPlaceOrReclaimSentry(
@@ -218,10 +225,15 @@ fun GameArenaScreen(
                                     return@awaitEachGesture
                                 }
 
-                                // Virtual floating joystick anywhere on arena!
-                                joystickAnchor = down.position
-                                joystickKnob = down.position
+                                val tappedCell = sim.gridCellAt(normX, normY)
+                                val tappedSentry = tappedCell?.let { sim.sentryAt(it.first, it.second) }
+
+                                // Virtual floating joystick + tap-to-inspect tower detection
+                                val anchor = down.position
+                                joystickAnchor = anchor
+                                joystickKnob = anchor
                                 val maxRadiusPx = 110f
+                                var maxDragDist = 0f
 
                                 while (true) {
                                     val event = awaitPointerEvent()
@@ -231,16 +243,24 @@ fun GameArenaScreen(
                                         joystickKnob = null
                                         sim.moveInputX = 0f
                                         sim.moveInputY = 0f
+                                        if (maxDragDist < 18f) {
+                                            inspectedSentryId = when {
+                                                tappedSentry != null && inspectedSentryId == tappedSentry.id -> null
+                                                tappedSentry != null -> tappedSentry.id
+                                                else -> null
+                                            }
+                                        }
                                         break
                                     }
-                                    val delta = change.position - (joystickAnchor ?: change.position)
+                                    val delta = change.position - anchor
                                     val dist = hypot(delta.x, delta.y)
+                                    if (dist > maxDragDist) maxDragDist = dist
                                     val clamped = if (dist > maxRadiusPx) {
                                         Offset(delta.x / dist * maxRadiusPx, delta.y / dist * maxRadiusPx)
                                     } else {
                                         delta
                                     }
-                                    joystickKnob = (joystickAnchor ?: down.position) + clamped
+                                    joystickKnob = anchor + clamped
                                     sim.moveInputX = (clamped.x / maxRadiusPx).coerceIn(-1f, 1f)
                                     sim.moveInputY = (clamped.y / maxRadiusPx).coerceIn(-1f, 1f)
                                     change.consume()
@@ -256,6 +276,7 @@ fun GameArenaScreen(
                         sim = sim,
                         placementHighlighted = selectedSentry != null || reclaimMode,
                         reclaimMode = reclaimMode,
+                        inspectedSentryId = inspectedSentryId,
                         joystickAnchor = joystickAnchor,
                         joystickKnob = joystickKnob,
                         textPaint = textPaint
@@ -301,6 +322,19 @@ fun GameArenaScreen(
                     }
                 }
 
+                // Active Final Boss HP Bar
+                val activeBoss = sim.activeBoss()
+                if (activeBoss != null) {
+                    BossHealthBanner(
+                        bossTitle = sector.bossTitleRu,
+                        boss = activeBoss,
+                        compact = isLandscape,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = if (selectedSentry != null || reclaimMode) 44.dp else 6.dp)
+                    )
+                }
+
                 // Wave Banner
                 androidx.compose.animation.AnimatedVisibility(
                     visible = sim.waveBannerTimer > 0f,
@@ -323,13 +357,36 @@ fun GameArenaScreen(
                                 color = MoltenAmber
                             )
                             Text(
-                                text = if (sim.currentWave == sector.wavesCount) "ФИНАЛЬНЫЙ ШТУРМ — ПОВЕЛИТЕЛЬ ВРАТ"
-                                else "Отразите натиск и защитите Врата",
+                                text = if (sim.currentWave == sector.wavesCount) {
+                                    "ФИНАЛЬНЫЙ ШТУРМ — ${sector.bossTitleRu.uppercase()}"
+                                } else {
+                                    "Отразите натиск и защитите Врата"
+                                },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = ParchmentIvory
                             )
                         }
                     }
+                }
+                // Sentry Upgrade Floating Card (when player taps an existing tower)
+                val inspectedSentry = inspectedSentryId?.let { sim.sentryById(it) }
+                if (inspectedSentry != null && selectedSentry == null && !reclaimMode) {
+                    SentryUpgradeCard(
+                        tick = tickCounter,
+                        sim = sim,
+                        sentry = inspectedSentry,
+                        onUpgrade = { sim.upgradeSentry(inspectedSentry.id) },
+                        onReclaim = {
+                            if (sim.reclaimSentryById(inspectedSentry.id)) {
+                                inspectedSentryId = null
+                            }
+                        },
+                        onClose = { inspectedSentryId = null },
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                    )
+                }
                 }
             }
 
@@ -338,13 +395,16 @@ fun GameArenaScreen(
                 tick = tickCounter,
                 sim = sim,
                 autoFire = autoFireState,
+                isLandscape = isLandscape,
                 selectedSentry = selectedSentry,
                 reclaimMode = reclaimMode,
                 onSelectSentry = { type ->
+                    inspectedSentryId = null
                     reclaimMode = false
                     selectedSentry = if (selectedSentry == type) null else type
                 },
                 onToggleReclaim = {
+                    inspectedSentryId = null
                     selectedSentry = null
                     reclaimMode = !reclaimMode
                 },
@@ -530,9 +590,78 @@ private fun SummaryStatBox(label: String, value: String, color: Color, modifier:
 }
 
 @Composable
+private fun BossHealthBanner(
+    bossTitle: String,
+    boss: EnemyUnit,
+    compact: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = ObsidianVoid.copy(alpha = 0.88f),
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, CrimsonEmber.copy(alpha = 0.75f)),
+        modifier = modifier
+            .widthIn(max = if (compact) 280.dp else 320.dp)
+            .fillMaxWidth(if (compact) 0.55f else 0.78f)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = if (compact) 4.dp else 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "БОСС: $bossTitle",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = MoltenAmber,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "${boss.hp.toInt()}/${boss.maxHp.toInt()}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = ParchmentIvory
+                )
+            }
+            Spacer(Modifier.height(3.dp))
+            LinearProgressIndicator(
+                progress = { (boss.hp / boss.maxHp).coerceIn(0f, 1f) },
+                color = CrimsonEmber,
+                trackColor = AshSlate,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(RoundedCornerShape(3.dp))
+            )
+            if (boss.maxShieldHp > 0f && boss.shieldHp > 0f) {
+                Spacer(Modifier.height(2.dp))
+                LinearProgressIndicator(
+                    progress = { (boss.shieldHp / boss.maxShieldHp).coerceIn(0f, 1f) },
+                    color = SpectralCyan,
+                    trackColor = AshSlate,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun TopCombatHud(
     tick: Int,
     sim: GameSimulation,
+    doubleSpeed: Boolean,
+    isLandscape: Boolean,
+    onToggleSpeed: () -> Unit,
     onPauseClick: () -> Unit
 ) {
     @Suppress("UNUSED_EXPRESSION")
@@ -542,106 +671,249 @@ private fun TopCombatHud(
         color = ObsidianSurface,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 6.dp)
-        ) {
+        if (isLandscape) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     Text(
                         text = "В ${sim.currentWave}/${sim.sector.wavesCount}",
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelMedium,
                         color = MoltenAmber
                     )
-                    Spacer(Modifier.width(10.dp))
                     Text(
-                        text = "ЭСС: ${sim.essence}",
-                        style = MaterialTheme.typography.labelLarge,
+                        text = "ЭСС:${sim.essence}",
+                        style = MaterialTheme.typography.labelMedium,
                         color = SpectralCyan
                     )
-                    Spacer(Modifier.width(10.dp))
                     Text(
-                        text = "ОЧКИ: ${sim.score}",
-                        style = MaterialTheme.typography.labelLarge,
+                        text = "${sim.score}",
+                        style = MaterialTheme.typography.labelMedium,
                         color = ParchmentIvory
                     )
                     if (sim.comboCount >= 2) {
-                        Spacer(Modifier.width(8.dp))
                         Text(
                             text = "x${sim.comboCount}",
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelMedium,
                             color = EmberGlow
                         )
                     }
                 }
 
+                Row(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    HudBar(
+                        label = "ВР ${(sim.gateHp).toInt()}",
+                        progress = (sim.gateHp / sim.gateMaxHp).coerceIn(0f, 1f),
+                        color = MoltenAmber,
+                        compact = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    HudBar(
+                        label = "ХР ${(sim.playerHp).toInt()}",
+                        progress = (sim.playerHp / sim.playerMaxHp).coerceIn(0f, 1f),
+                        color = JadeSoul,
+                        compact = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    HudBar(
+                        label = if (sim.chronoActive) "ХРО!" else "ХРО ${(sim.chronoEnergy).toInt()}%",
+                        progress = (sim.chronoEnergy / sim.chronoMaxEnergy).coerceIn(0f, 1f),
+                        color = SpectralCyan,
+                        compact = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                SpeedToggleChip(
+                    doubleSpeed = doubleSpeed,
+                    compact = true,
+                    onClick = onToggleSpeed
+                )
+
                 IconButton(
                     onClick = onPauseClick,
                     modifier = Modifier
-                        .size(48.dp)
+                        .size(38.dp)
                         .testTag("pause_battle_button")
                 ) {
                     Icon(
                         imageVector = Icons.Filled.Pause,
                         contentDescription = "Пауза",
-                        tint = ParchmentIvory
+                        tint = ParchmentIvory,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
-
-            Spacer(Modifier.height(4.dp))
-
-            // 3 compact telemetry bars: Gate HP, Warden HP, Chrono Energy
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
             ) {
-                HudBar(
-                    label = "ВРАТА ${(sim.gateHp).toInt()}",
-                    progress = (sim.gateHp / sim.gateMaxHp).coerceIn(0f, 1f),
-                    color = MoltenAmber,
-                    modifier = Modifier.weight(1f)
-                )
-                HudBar(
-                    label = "ХРАНИТЕЛЬ ${(sim.playerHp).toInt()}",
-                    progress = (sim.playerHp / sim.playerMaxHp).coerceIn(0f, 1f),
-                    color = JadeSoul,
-                    modifier = Modifier.weight(1f)
-                )
-                HudBar(
-                    label = if (sim.chronoActive) "ХРОНО АКТИВ" else "ХРОНО ${(sim.chronoEnergy).toInt()}%",
-                    progress = (sim.chronoEnergy / sim.chronoMaxEnergy).coerceIn(0f, 1f),
-                    color = SpectralCyan,
-                    modifier = Modifier.weight(1f)
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = "В ${sim.currentWave}/${sim.sector.wavesCount}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MoltenAmber
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = "ЭСС: ${sim.essence}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = SpectralCyan
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = "ОЧКИ: ${sim.score}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = ParchmentIvory
+                        )
+                        if (sim.comboCount >= 2) {
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = "x${sim.comboCount}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = EmberGlow
+                            )
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        SpeedToggleChip(
+                            doubleSpeed = doubleSpeed,
+                            compact = false,
+                            onClick = onToggleSpeed
+                        )
+
+                        IconButton(
+                            onClick = onPauseClick,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("pause_battle_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Pause,
+                                contentDescription = "Пауза",
+                                tint = ParchmentIvory
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(4.dp))
+
+                // 3 compact telemetry bars: Gate HP, Warden HP, Chrono Energy
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    HudBar(
+                        label = "ВРАТА ${(sim.gateHp).toInt()}",
+                        progress = (sim.gateHp / sim.gateMaxHp).coerceIn(0f, 1f),
+                        color = MoltenAmber,
+                        compact = false,
+                        modifier = Modifier.weight(1f)
+                    )
+                    HudBar(
+                        label = "ХРАНИТЕЛЬ ${(sim.playerHp).toInt()}",
+                        progress = (sim.playerHp / sim.playerMaxHp).coerceIn(0f, 1f),
+                        color = JadeSoul,
+                        compact = false,
+                        modifier = Modifier.weight(1f)
+                    )
+                    HudBar(
+                        label = if (sim.chronoActive) "ХРОНО АКТИВ" else "ХРОНО ${(sim.chronoEnergy).toInt()}%",
+                        progress = (sim.chronoEnergy / sim.chronoMaxEnergy).coerceIn(0f, 1f),
+                        color = SpectralCyan,
+                        compact = false,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun HudBar(label: String, progress: Float, color: Color, modifier: Modifier = Modifier) {
+private fun SpeedToggleChip(
+    doubleSpeed: Boolean,
+    compact: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        color = if (doubleSpeed) MoltenAmber else AshSlate,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, if (doubleSpeed) MoltenAmber else BorderRune),
+        modifier = Modifier
+            .height(if (compact) 32.dp else 38.dp)
+            .clickable(onClick = onClick)
+            .testTag("speed_toggle_button")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = if (compact) 8.dp else 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = Icons.Filled.FastForward,
+                contentDescription = if (doubleSpeed) "Скорость x2" else "Скорость x1",
+                tint = if (doubleSpeed) ObsidianVoid else MistGray,
+                modifier = Modifier.size(14.dp)
+            )
+            Spacer(Modifier.width(3.dp))
+            Text(
+                text = if (doubleSpeed) "x2" else "x1",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = if (doubleSpeed) ObsidianVoid else ParchmentIvory
+            )
+        }
+    }
+}
+
+@Composable
+private fun HudBar(
+    label: String,
+    progress: Float,
+    color: Color,
+    compact: Boolean,
+    modifier: Modifier = Modifier
+) {
     Column(modifier = modifier) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
+            fontSize = if (compact) 10.sp else 11.sp,
             color = MistGray,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        Spacer(Modifier.height(2.dp))
+        Spacer(Modifier.height(if (compact) 1.dp else 2.dp))
         LinearProgressIndicator(
             progress = { progress },
             color = color,
             trackColor = AshSlate,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(5.dp)
+                .height(if (compact) 4.dp else 5.dp)
                 .clip(RoundedCornerShape(3.dp))
         )
     }
@@ -652,6 +924,7 @@ private fun BottomTacticalDock(
     tick: Int,
     sim: GameSimulation,
     autoFire: Boolean,
+    isLandscape: Boolean,
     selectedSentry: SentryType?,
     reclaimMode: Boolean,
     onSelectSentry: (SentryType) -> Unit,
@@ -670,16 +943,13 @@ private fun BottomTacticalDock(
         border = BorderStroke(1.dp, BorderRune),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            // Active Combat Abilities Row (Time Recoil + Dash + Nova + Combined Strike/Auto Toggle)
+        if (isLandscape) {
+            // Single sleek horizontal row in landscape so the arena gets maximum vertical breathing room!
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 ActionAbilityButton(
@@ -688,9 +958,10 @@ private fun BottomTacticalDock(
                     accent = SpectralCyan,
                     active = sim.chronoActive,
                     enabled = sim.chronoActive || sim.chronoEnergy >= 22f,
+                    compact = true,
                     onClick = onToggleChrono,
                     modifier = Modifier
-                        .weight(1.05f)
+                        .weight(0.95f)
                         .testTag("chrono_shift_button")
                 )
                 ActionAbilityButton(
@@ -699,45 +970,49 @@ private fun BottomTacticalDock(
                     accent = ChronoViolet,
                     active = sim.dashActiveTimer > 0f,
                     enabled = sim.dashCooldown <= 0f,
+                    compact = true,
                     onClick = onDash,
                     modifier = Modifier
-                        .weight(0.9f)
+                        .weight(0.85f)
                         .testTag("dash_button")
                 )
                 val novaReady = sim.novaCharge >= sim.novaMaxCharge
                 ActionAbilityButton(
-                    label = if (novaReady) "НОВА!" else "НОВА ${sim.novaCharge.toInt()}%",
+                    label = if (novaReady) "НОВА!" else "${sim.novaCharge.toInt()}%",
                     icon = Icons.Filled.AutoAwesome,
                     accent = EmberGlow,
                     active = novaReady,
                     enabled = novaReady,
+                    compact = true,
                     onClick = onNova,
                     modifier = Modifier
-                        .weight(0.95f)
+                        .weight(0.85f)
                         .testTag("nova_button")
                 )
                 StrikeAutoToggleButton(
                     autoFire = autoFire,
+                    compact = true,
                     onAttack = onAttack,
                     onSetAutoFire = onSetAutoFire,
-                    modifier = Modifier.weight(1.55f)
+                    modifier = Modifier.weight(1.30f)
                 )
-            }
 
-            // PvZ Sentry Summon Row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(30.dp)
+                        .background(BorderRune)
+                )
+
                 SentryCardButton(
                     type = SentryType.HARVESTER,
                     icon = Icons.Filled.Bolt,
                     accent = JadeSoul,
                     essence = sim.essence,
                     selected = selectedSentry == SentryType.HARVESTER,
+                    compact = true,
                     onClick = { onSelectSentry(SentryType.HARVESTER) },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(0.76f)
                 )
                 SentryCardButton(
                     type = SentryType.FROST_OBELISK,
@@ -745,8 +1020,9 @@ private fun BottomTacticalDock(
                     accent = SpectralCyan,
                     essence = sim.essence,
                     selected = selectedSentry == SentryType.FROST_OBELISK,
+                    compact = true,
                     onClick = { onSelectSentry(SentryType.FROST_OBELISK) },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(0.76f)
                 )
                 SentryCardButton(
                     type = SentryType.EMBER_BALLISTA,
@@ -754,8 +1030,9 @@ private fun BottomTacticalDock(
                     accent = MoltenAmber,
                     essence = sim.essence,
                     selected = selectedSentry == SentryType.EMBER_BALLISTA,
+                    compact = true,
                     onClick = { onSelectSentry(SentryType.EMBER_BALLISTA) },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(0.76f)
                 )
                 SentryCardButton(
                     type = SentryType.VOID_MONOLITH,
@@ -763,28 +1040,157 @@ private fun BottomTacticalDock(
                     accent = ChronoViolet,
                     essence = sim.essence,
                     selected = selectedSentry == SentryType.VOID_MONOLITH,
+                    compact = true,
                     onClick = { onSelectSentry(SentryType.VOID_MONOLITH) },
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier.weight(0.76f)
                 )
                 Surface(
                     color = if (reclaimMode) CrimsonEmber.copy(alpha = 0.25f) else CharcoalStone,
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.dp, if (reclaimMode) CrimsonEmber else BorderRune),
                     modifier = Modifier
-                        .height(50.dp)
+                        .height(42.dp)
                         .clickable(onClick = onToggleReclaim)
                         .testTag("reclaim_sentry_button")
                 ) {
                     Box(
-                        modifier = Modifier.padding(horizontal = 10.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Filled.DeleteSweep,
                             contentDescription = "Снять стража",
                             tint = if (reclaimMode) CrimsonEmber else MistGray,
-                            modifier = Modifier.size(20.dp)
+                            modifier = Modifier.size(18.dp)
                         )
+                    }
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // Active Combat Abilities Row (Time Recoil + Dash + Nova + Combined Strike/Auto Toggle)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    ActionAbilityButton(
+                        label = if (sim.chronoActive) "СТОП" else "ХРОНО",
+                        icon = Icons.Filled.Timelapse,
+                        accent = SpectralCyan,
+                        active = sim.chronoActive,
+                        enabled = sim.chronoActive || sim.chronoEnergy >= 22f,
+                        compact = false,
+                        onClick = onToggleChrono,
+                        modifier = Modifier
+                            .weight(1.05f)
+                            .testTag("chrono_shift_button")
+                    )
+                    ActionAbilityButton(
+                        label = if (sim.dashCooldown > 0f) String.format("%.1fс", sim.dashCooldown) else "РЫВОК",
+                        icon = Icons.Filled.FastForward,
+                        accent = ChronoViolet,
+                        active = sim.dashActiveTimer > 0f,
+                        enabled = sim.dashCooldown <= 0f,
+                        compact = false,
+                        onClick = onDash,
+                        modifier = Modifier
+                            .weight(0.9f)
+                            .testTag("dash_button")
+                    )
+                    val novaReady = sim.novaCharge >= sim.novaMaxCharge
+                    ActionAbilityButton(
+                        label = if (novaReady) "НОВА!" else "НОВА ${sim.novaCharge.toInt()}%",
+                        icon = Icons.Filled.AutoAwesome,
+                        accent = EmberGlow,
+                        active = novaReady,
+                        enabled = novaReady,
+                        compact = false,
+                        onClick = onNova,
+                        modifier = Modifier
+                            .weight(0.95f)
+                            .testTag("nova_button")
+                    )
+                    StrikeAutoToggleButton(
+                        autoFire = autoFire,
+                        compact = false,
+                        onAttack = onAttack,
+                        onSetAutoFire = onSetAutoFire,
+                        modifier = Modifier.weight(1.55f)
+                    )
+                }
+
+                // PvZ Sentry Summon Row
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SentryCardButton(
+                        type = SentryType.HARVESTER,
+                        icon = Icons.Filled.Bolt,
+                        accent = JadeSoul,
+                        essence = sim.essence,
+                        selected = selectedSentry == SentryType.HARVESTER,
+                        compact = false,
+                        onClick = { onSelectSentry(SentryType.HARVESTER) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    SentryCardButton(
+                        type = SentryType.FROST_OBELISK,
+                        icon = Icons.Filled.AcUnit,
+                        accent = SpectralCyan,
+                        essence = sim.essence,
+                        selected = selectedSentry == SentryType.FROST_OBELISK,
+                        compact = false,
+                        onClick = { onSelectSentry(SentryType.FROST_OBELISK) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    SentryCardButton(
+                        type = SentryType.EMBER_BALLISTA,
+                        icon = Icons.Filled.LocalFireDepartment,
+                        accent = MoltenAmber,
+                        essence = sim.essence,
+                        selected = selectedSentry == SentryType.EMBER_BALLISTA,
+                        compact = false,
+                        onClick = { onSelectSentry(SentryType.EMBER_BALLISTA) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    SentryCardButton(
+                        type = SentryType.VOID_MONOLITH,
+                        icon = Icons.Filled.Shield,
+                        accent = ChronoViolet,
+                        essence = sim.essence,
+                        selected = selectedSentry == SentryType.VOID_MONOLITH,
+                        compact = false,
+                        onClick = { onSelectSentry(SentryType.VOID_MONOLITH) },
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(
+                        color = if (reclaimMode) CrimsonEmber.copy(alpha = 0.25f) else CharcoalStone,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, if (reclaimMode) CrimsonEmber else BorderRune),
+                        modifier = Modifier
+                            .height(50.dp)
+                            .clickable(onClick = onToggleReclaim)
+                            .testTag("reclaim_sentry_button")
+                    ) {
+                        Box(
+                            modifier = Modifier.padding(horizontal = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.DeleteSweep,
+                                contentDescription = "Снять стража",
+                                tint = if (reclaimMode) CrimsonEmber else MistGray,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -799,6 +1205,7 @@ private fun ActionAbilityButton(
     accent: Color,
     active: Boolean,
     enabled: Boolean,
+    compact: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -808,17 +1215,17 @@ private fun ActionAbilityButton(
             enabled -> CharcoalStone
             else -> ObsidianVoid
         },
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(if (compact) 10.dp else 12.dp),
         border = BorderStroke(
             width = if (active) 1.5.dp else 1.dp,
             color = if (active) accent else if (enabled) accent.copy(alpha = 0.55f) else BorderRune
         ),
         modifier = modifier
-            .height(48.dp)
+            .height(if (compact) 42.dp else 48.dp)
             .clickable(enabled = enabled, onClick = onClick)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 6.dp),
+            modifier = Modifier.padding(horizontal = if (compact) 4.dp else 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
@@ -826,12 +1233,13 @@ private fun ActionAbilityButton(
                 imageVector = icon,
                 contentDescription = label,
                 tint = if (enabled) accent else MistGray.copy(alpha = 0.45f),
-                modifier = Modifier.size(16.dp)
+                modifier = Modifier.size(if (compact) 14.dp else 16.dp)
             )
-            Spacer(Modifier.width(4.dp))
+            Spacer(Modifier.width(3.dp))
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
+                fontSize = if (compact) 10.sp else 11.sp,
                 color = if (enabled) ParchmentIvory else MistGray.copy(alpha = 0.45f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -843,6 +1251,7 @@ private fun ActionAbilityButton(
 @Composable
 private fun StrikeAutoToggleButton(
     autoFire: Boolean,
+    compact: Boolean,
     onAttack: () -> Unit,
     onSetAutoFire: (Boolean) -> Unit,
     modifier: Modifier = Modifier
@@ -862,9 +1271,9 @@ private fun StrikeAutoToggleButton(
 
     Surface(
         color = CharcoalStone,
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(if (compact) 10.dp else 12.dp),
         border = BorderStroke(1.5.dp, borderColor),
-        modifier = modifier.height(48.dp)
+        modifier = modifier.height(if (compact) 42.dp else 48.dp)
     ) {
         Row(modifier = Modifier.fillMaxSize()) {
             // Manual Strike segment: taps strike immediately (and switch off Auto if active)
@@ -879,7 +1288,7 @@ private fun StrikeAutoToggleButton(
                         }
                         onAttack()
                     }
-                    .padding(horizontal = 6.dp)
+                    .padding(horizontal = if (compact) 4.dp else 6.dp)
                     .testTag("strike_button"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
@@ -888,12 +1297,13 @@ private fun StrikeAutoToggleButton(
                     imageVector = Icons.Filled.FlashOn,
                     contentDescription = "Удар",
                     tint = if (!autoFire) ObsidianVoid else MoltenAmber,
-                    modifier = Modifier.size(15.dp)
+                    modifier = Modifier.size(if (compact) 13.dp else 15.dp)
                 )
                 Spacer(Modifier.width(2.dp))
                 Text(
                     text = "УДАР",
                     style = MaterialTheme.typography.labelSmall,
+                    fontSize = if (compact) 10.sp else 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = if (!autoFire) ObsidianVoid else ParchmentIvory,
                     maxLines = 1,
@@ -915,21 +1325,22 @@ private fun StrikeAutoToggleButton(
                     .fillMaxHeight()
                     .background(autoBg)
                     .clickable { onSetAutoFire(!autoFire) }
-                    .padding(horizontal = 6.dp)
+                    .padding(horizontal = if (compact) 4.dp else 6.dp)
                     .testTag("toggle_autofire_chip"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center
             ) {
                 Box(
                     modifier = Modifier
-                        .size(6.dp)
+                        .size(if (compact) 5.dp else 6.dp)
                         .clip(CircleShape)
                         .background(if (autoFire) ObsidianVoid else MistGray.copy(alpha = 0.45f))
                 )
-                Spacer(Modifier.width(4.dp))
+                Spacer(Modifier.width(3.dp))
                 Text(
                     text = "АВТО",
                     style = MaterialTheme.typography.labelSmall,
+                    fontSize = if (compact) 10.sp else 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = if (autoFire) ObsidianVoid else MistGray,
                     maxLines = 1,
@@ -947,6 +1358,7 @@ private fun SentryCardButton(
     accent: Color,
     essence: Int,
     selected: Boolean,
+    compact: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -963,12 +1375,12 @@ private fun SentryCardButton(
             color = if (selected) accent else if (canAfford) BorderRune else BorderRune.copy(alpha = 0.4f)
         ),
         modifier = modifier
-            .height(50.dp)
+            .height(if (compact) 42.dp else 50.dp)
             .clickable(onClick = onClick)
             .testTag("sentry_card_${type.name.lowercase()}")
     ) {
         Column(
-            modifier = Modifier.padding(vertical = 4.dp, horizontal = 4.dp),
+            modifier = Modifier.padding(vertical = if (compact) 2.dp else 4.dp, horizontal = 3.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
@@ -977,392 +1389,177 @@ private fun SentryCardButton(
                     imageVector = icon,
                     contentDescription = type.titleRu,
                     tint = if (canAfford) accent else MistGray.copy(alpha = 0.45f),
-                    modifier = Modifier.size(14.dp)
+                    modifier = Modifier.size(if (compact) 12.dp else 14.dp)
                 )
-                Spacer(Modifier.width(3.dp))
+                Spacer(Modifier.width(2.dp))
                 Text(
                     text = "${type.essenceCost}",
                     style = MaterialTheme.typography.labelSmall,
+                    fontSize = if (compact) 10.sp else 11.sp,
                     color = if (canAfford) accent else CrimsonEmber.copy(alpha = 0.7f)
                 )
             }
-            Text(
-                text = type.shortTitleRu,
-                style = MaterialTheme.typography.labelSmall,
-                color = if (canAfford) ParchmentIvory else MistGray.copy(alpha = 0.5f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (!compact) {
+                Text(
+                    text = type.shortTitleRu,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (canAfford) ParchmentIvory else MistGray.copy(alpha = 0.5f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
 
-private fun DrawScope.renderArena(
+@Composable
+private fun SentryUpgradeCard(
+    tick: Int,
     sim: GameSimulation,
-    placementHighlighted: Boolean,
-    reclaimMode: Boolean,
-    joystickAnchor: Offset?,
-    joystickKnob: Offset?,
-    textPaint: Paint
+    sentry: PlacedSentry,
+    onUpgrade: () -> Unit,
+    onReclaim: () -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    val w = size.width
-    val h = size.height
+    @Suppress("UNUSED_EXPRESSION")
+    tick
 
-    val shakeX = if (sim.screenShake > 0f) (Random.nextFloat() - 0.5f) * w * sim.screenShake else 0f
-    val shakeY = if (sim.screenShake > 0f) (Random.nextFloat() - 0.5f) * h * sim.screenShake else 0f
-    fun px(nx: Float) = nx * w + shakeX
-    fun py(ny: Float) = ny * h + shakeY
+    val upgradeCost = sim.sentryUpgradeCost(sentry)
+    val refund = sim.sentrySellRefund(sentry)
+    val canAfford = upgradeCost != null && sim.essence >= upgradeCost
+    val accent = when (sentry.type) {
+        SentryType.HARVESTER -> JadeSoul
+        SentryType.FROST_OBELISK -> SpectralCyan
+        SentryType.EMBER_BALLISTA -> MoltenAmber
+        SentryType.VOID_MONOLITH -> ChronoViolet
+    }
 
-    // 1. Dark Gothic Arena Floor Gradient
-    drawRect(
-        brush = Brush.horizontalGradient(
-            colors = if (sim.chronoActive) {
-                listOf(Color(0xFF0A1424), Color(0xFF0E1320), Color(0xFF160E20))
-            } else {
-                listOf(Color(0xFF11121A), Color(0xFF151620), Color(0xFF1A1116))
+    Surface(
+        color = ObsidianSurface.copy(alpha = 0.96f),
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.5.dp, accent.copy(alpha = 0.85f)),
+        modifier = modifier
+            .widthIn(max = 460.dp)
+            .fillMaxWidth()
+            .testTag("sentry_upgrade_panel")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${sentry.type.titleRu} • Ур. ${sentry.level}/${sim.maxSentryLevel}",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = ParchmentIvory,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (upgradeCost != null) {
+                            "${sim.sentryUpgradePreview(sentry)} • HP ${sentry.hp.toInt()}/${sentry.maxHp.toInt()}"
+                        } else {
+                            "Максимальный уровень • HP ${sentry.hp.toInt()}/${sentry.maxHp.toInt()}"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MistGray,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.size(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = "Закрыть",
+                        tint = MistGray,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
             }
-        )
-    )
 
-    // 2. Lane conduits & PvZ tactical grid pedestals
-    val cellW = (GRID_RIGHT - GRID_LEFT) / ARENA_COLS
-    val cellH = (GRID_BOTTOM - GRID_TOP) / ARENA_LANES
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (upgradeCost != null) {
+                    Button(
+                        onClick = onUpgrade,
+                        enabled = canAfford,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MoltenAmber,
+                            contentColor = ObsidianVoid,
+                            disabledContainerColor = AshSlate,
+                            disabledContentColor = MistGray.copy(alpha = 0.6f)
+                        ),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .weight(1.4f)
+                            .height(44.dp)
+                            .testTag("upgrade_sentry_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.ArrowUpward,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "УЛУЧШИТЬ • $upgradeCost",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                } else {
+                    Surface(
+                        color = accent.copy(alpha = 0.18f),
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .weight(1.4f)
+                            .height(44.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "МАКС. УРОВЕНЬ",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = accent
+                            )
+                        }
+                    }
+                }
 
-    for (lane in 0 until ARENA_LANES) {
-        val cy = py(sim.laneCenterY(lane))
-        // Subtle lane runic trace
-        drawLine(
-            color = if (sim.chronoActive) SpectralCyan.copy(alpha = 0.14f) else BorderRune.copy(alpha = 0.35f),
-            start = Offset(px(GATE_LINE_X), cy),
-            end = Offset(px(0.98f), cy),
-            strokeWidth = 2f
-        )
-
-        for (col in 0 until ARENA_COLS) {
-            val left = px(GRID_LEFT + col * cellW)
-            val top = py(GRID_TOP + lane * cellH)
-            val tileW = cellW * w
-            val tileH = cellH * h
-            val occupied = sim.sentries.any { it.lane == lane && it.col == col }
-
-            val tileColor = when {
-                reclaimMode && occupied -> CrimsonEmber.copy(alpha = 0.22f)
-                placementHighlighted && !occupied -> SpectralCyan.copy(alpha = 0.14f)
-                (lane + col) % 2 == 0 -> CharcoalStone.copy(alpha = 0.45f)
-                else -> ObsidianSurface.copy(alpha = 0.45f)
+                OutlinedButton(
+                    onClick = onReclaim,
+                    border = BorderStroke(1.dp, CrimsonEmber.copy(alpha = 0.7f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonEmber),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(0.9f)
+                        .height(44.dp)
+                        .testTag("sell_sentry_button")
+                ) {
+                    Text(
+                        text = "СНЯТЬ +$refund",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1
+                    )
+                }
             }
-            drawRoundRect(
-                color = tileColor,
-                topLeft = Offset(left + 3f, top + 3f),
-                size = Size(tileW - 6f, tileH - 6f),
-                cornerRadius = CornerRadius(10f, 10f)
-            )
-            if (placementHighlighted) {
-                drawRoundRect(
-                    color = if (reclaimMode && occupied) CrimsonEmber.copy(alpha = 0.65f)
-                    else if (!occupied) SpectralCyan.copy(alpha = 0.55f)
-                    else BorderRune.copy(alpha = 0.25f),
-                    topLeft = Offset(left + 3f, top + 3f),
-                    size = Size(tileW - 6f, tileH - 6f),
-                    cornerRadius = CornerRadius(10f, 10f),
-                    style = Stroke(width = 2f)
-                )
-            }
         }
-    }
-
-    // 3. Obsidian Gate Barrier on the left
-    val gateX = px(GATE_LINE_X)
-    drawRect(
-        brush = Brush.horizontalGradient(
-            colors = listOf(MoltenAmber.copy(alpha = 0.35f), Color.Transparent),
-            startX = 0f,
-            endX = gateX
-        ),
-        topLeft = Offset(0f, 0f),
-        size = Size(gateX, h)
-    )
-    drawLine(
-        color = MoltenAmber.copy(alpha = 0.85f),
-        start = Offset(gateX, 0f),
-        end = Offset(gateX, h),
-        strokeWidth = 5f
-    )
-
-    // 4. Warden Lantern Dynamic Ambient Glow (Death's Door / Diablo chiaroscuro!)
-    val playerCenter = Offset(px(sim.playerX), py(sim.playerY))
-    drawCircle(
-        brush = Brush.radialGradient(
-            colors = listOf(
-                (if (sim.chronoActive) SpectralCyan else MoltenAmber).copy(alpha = 0.24f),
-                Color.Transparent
-            ),
-            center = playerCenter,
-            radius = w * 0.19f
-        ),
-        center = playerCenter,
-        radius = w * 0.19f
-    )
-
-    // 5. Essence Orbs
-    for (orb in sim.orbs) {
-        val c = Offset(px(orb.x), py(orb.y))
-        val orbColor = if (orb.healsPlayer) JadeSoul else SpectralCyan
-        drawCircle(color = orbColor.copy(alpha = 0.28f), radius = w * 0.022f, center = c)
-        drawCircle(color = orbColor, radius = w * 0.011f, center = c)
-    }
-
-    // 6. Placed Sentries
-    for (s in sim.sentries) {
-        val c = Offset(px(s.x), py(s.y))
-        val baseColor = when (s.type) {
-            SentryType.HARVESTER -> JadeSoul
-            SentryType.FROST_OBELISK -> SpectralCyan
-            SentryType.EMBER_BALLISTA -> MoltenAmber
-            SentryType.VOID_MONOLITH -> ChronoViolet
-        }
-        val r = minOf(w, h) * 0.036f
-        val pulse = 1f + sin(s.pulseAnim) * 0.08f
-        drawCircle(color = baseColor.copy(alpha = 0.20f), radius = r * 1.45f * pulse, center = c)
-        drawCircle(color = CharcoalStone, radius = r, center = c)
-        drawCircle(color = baseColor, radius = r, center = c, style = Stroke(width = 3.5f))
-        drawCircle(color = baseColor, radius = r * 0.42f, center = c)
-
-        // Sentry HP micro-bar if damaged
-        if (s.hp < s.maxHp) {
-            val bw = r * 2.1f
-            drawRect(
-                color = ObsidianVoid,
-                topLeft = Offset(c.x - bw / 2f, c.y + r + 4f),
-                size = Size(bw, 5f)
-            )
-            drawRect(
-                color = baseColor,
-                topLeft = Offset(c.x - bw / 2f, c.y + r + 4f),
-                size = Size(bw * (s.hp / s.maxHp).coerceIn(0f, 1f), 5f)
-            )
-        }
-    }
-
-    // 7. Dash Afterimage Ghosts
-    for (ghost in sim.dashGhosts) {
-        val alpha = (ghost.life / ghost.maxLife).coerceIn(0f, 1f) * 0.5f
-        drawCircle(
-            color = SpectralCyan.copy(alpha = alpha),
-            radius = minOf(w, h) * 0.032f,
-            center = Offset(px(ghost.x), py(ghost.y))
-        )
-    }
-
-    // 8. Enemies & Marksman Sniper Sightlines (CounterSpy / Time Recoil!)
-    for (enemy in sim.enemies) {
-        val c = Offset(px(enemy.x), py(enemy.y))
-        val r = minOf(w, h) * enemy.kind.radiusNorm * 1.35f
-
-        if (enemy.aimTelegraph > 0f) {
-            drawLine(
-                color = CrimsonEmber.copy(alpha = 0.45f),
-                start = c,
-                end = playerCenter,
-                strokeWidth = 2f
-            )
-        }
-
-        val bodyColor = when {
-            enemy.hitFlash > 0f -> ParchmentIvory
-            enemy.chillTimer > 0f -> SpectralCyan
-            enemy.kind == EnemyKind.BOSS -> CrimsonEmber
-            enemy.kind == EnemyKind.BRUTE -> Color(0xFF9E6B52)
-            enemy.kind == EnemyKind.MARKSMAN -> ChronoViolet
-            enemy.kind == EnemyKind.STALKER -> Color(0xFFD94A64)
-            else -> Color(0xFFB33939)
-        }
-
-        // Shadow under enemy
-        drawOval(
-            color = ObsidianVoid.copy(alpha = 0.65f),
-            topLeft = Offset(c.x - r * 0.9f, c.y + r * 0.45f),
-            size = Size(r * 1.8f, r * 0.6f)
-        )
-
-        if (enemy.kind == EnemyKind.BRUTE || enemy.kind == EnemyKind.BOSS) {
-            drawRoundRect(
-                color = bodyColor,
-                topLeft = Offset(c.x - r, c.y - r),
-                size = Size(r * 2f, r * 2f),
-                cornerRadius = CornerRadius(8f, 8f)
-            )
-            drawRoundRect(
-                color = ParchmentIvory.copy(alpha = 0.4f),
-                topLeft = Offset(c.x - r, c.y - r),
-                size = Size(r * 2f, r * 2f),
-                cornerRadius = CornerRadius(8f, 8f),
-                style = Stroke(width = 2.5f)
-            )
-        } else {
-            drawCircle(color = bodyColor, radius = r, center = c)
-            drawCircle(color = ObsidianVoid, radius = r * 0.35f, center = Offset(c.x - r * 0.25f, c.y - r * 0.1f))
-        }
-
-        // Enemy HP Bar
-        val bw = r * 2.2f
-        val hpFrac = (enemy.hp / enemy.maxHp).coerceIn(0f, 1f)
-        drawRect(
-            color = ObsidianVoid.copy(alpha = 0.8f),
-            topLeft = Offset(c.x - bw / 2f, c.y - r - 9f),
-            size = Size(bw, 5f)
-        )
-        drawRect(
-            color = if (enemy.kind == EnemyKind.BOSS) MoltenAmber else CrimsonEmber,
-            topLeft = Offset(c.x - bw / 2f, c.y - r - 9f),
-            size = Size(bw * hpFrac, 5f)
-        )
-    }
-
-    // 9. Warden Hero (Hooded Reaper-Warden silhouette + directional blade/lantern)
-    val heroR = minOf(w, h) * 0.036f
-    drawOval(
-        color = ObsidianVoid.copy(alpha = 0.7f),
-        topLeft = Offset(playerCenter.x - heroR, playerCenter.y + heroR * 0.55f),
-        size = Size(heroR * 2f, heroR * 0.65f)
-    )
-    // Cloak triangle + hood
-    val cloakPath = Path().apply {
-        moveTo(playerCenter.x, playerCenter.y - heroR * 1.15f)
-        lineTo(playerCenter.x + heroR * 0.95f, playerCenter.y + heroR * 0.85f)
-        lineTo(playerCenter.x - heroR * 0.95f, playerCenter.y + heroR * 0.85f)
-        close()
-    }
-    drawPath(
-        path = cloakPath,
-        color = if (sim.playerHitFlash > 0f) CrimsonEmber else Color(0xFF282B3A)
-    )
-    drawPath(
-        path = cloakPath,
-        color = if (sim.chronoActive) SpectralCyan else MoltenAmber,
-        style = Stroke(width = 2.5f)
-    )
-    // Glowing eyes / visor toward facingAngle
-    val eyeOffset = Offset(
-        playerCenter.x + cos(sim.facingAngle) * heroR * 0.35f,
-        playerCenter.y + sin(sim.facingAngle) * heroR * 0.35f - heroR * 0.25f
-    )
-    drawCircle(
-        color = if (sim.chronoActive) SpectralCyan else MoltenAmber,
-        radius = heroR * 0.24f,
-        center = eyeOffset
-    )
-
-    // 10. Slash Arcs
-    for (slash in sim.slashes) {
-        val alpha = (slash.life / slash.maxLife).coerceIn(0f, 1f)
-        val sc = Offset(px(slash.x), py(slash.y))
-        val sr = slash.radius * minOf(w, h)
-        val startDeg = Math.toDegrees(slash.angleRad.toDouble()).toFloat() - 55f
-        drawArc(
-            color = (if (slash.isChrono) SpectralCyan else MoltenAmber).copy(alpha = alpha),
-            startAngle = startDeg,
-            sweepAngle = 110f,
-            useCenter = false,
-            topLeft = Offset(sc.x - sr, sc.y - sr),
-            size = Size(sr * 2f, sr * 2f),
-            style = Stroke(width = 12f * alpha, cap = StrokeCap.Round)
-        )
-    }
-
-    // 11. Projectiles with velocity trails
-    for (p in sim.projectiles) {
-        val c = Offset(px(p.x), py(p.y))
-        val pColor = when (p.colorType) {
-            1 -> SpectralCyan
-            2 -> EmberGlow
-            3 -> CrimsonEmber
-            else -> MoltenAmber
-        }
-        val tail = Offset(c.x - p.vx * 26f, c.y - p.vy * 26f)
-        drawLine(color = pColor.copy(alpha = 0.55f), start = tail, end = c, strokeWidth = 5f, cap = StrokeCap.Round)
-        drawCircle(color = ParchmentIvory, radius = if (p.fromPlayer) 5f else 6f, center = c)
-        drawCircle(color = pColor, radius = if (p.fromPlayer) 7f else 8f, center = c, style = Stroke(width = 2.5f))
-    }
-
-    // 12. Shockwaves & Sparks
-    for (sw in sim.shockwaves) {
-        val progress = 1f - (sw.life / sw.maxLife).coerceIn(0f, 1f)
-        val alpha = (1f - progress) * 0.75f
-        val swColor = when (sw.colorType) {
-            1 -> SpectralCyan
-            2 -> CrimsonEmber
-            3 -> ChronoViolet
-            else -> MoltenAmber
-        }
-        drawCircle(
-            color = swColor.copy(alpha = alpha),
-            radius = sw.maxRadius * progress * minOf(w, h),
-            center = Offset(px(sw.x), py(sw.y)),
-            style = Stroke(width = 4f * (1f - progress) + 1f)
-        )
-    }
-
-    for (sp in sim.sparks) {
-        val alpha = (sp.life / sp.maxLife).coerceIn(0f, 1f)
-        val spColor = when (sp.colorType) {
-            1 -> SpectralCyan
-            2 -> CrimsonEmber
-            else -> MoltenAmber
-        }
-        drawCircle(
-            color = spColor.copy(alpha = alpha),
-            radius = 3.5f,
-            center = Offset(px(sp.x), py(sp.y))
-        )
-    }
-
-    // 13. Floating Combat Callouts
-    for (callout in sim.callouts) {
-        val alpha = ((callout.life / callout.maxLife) * 255).toInt().coerceIn(0, 255)
-        textPaint.color = when (callout.colorType) {
-            1 -> SpectralCyan.copy(alpha = alpha / 255f).toArgb()
-            2 -> CrimsonEmber.copy(alpha = alpha / 255f).toArgb()
-            3 -> JadeSoul.copy(alpha = alpha / 255f).toArgb()
-            else -> MoltenAmber.copy(alpha = alpha / 255f).toArgb()
-        }
-        textPaint.textSize = 13.sp.toPx()
-        drawContext.canvas.nativeCanvas.drawText(
-            callout.text,
-            px(callout.x),
-            py(callout.y),
-            textPaint
-        )
-    }
-
-    // 14. Chrono-Shift High-Contrast Vignette Border
-    if (sim.chronoActive) {
-        drawRect(
-            brush = Brush.radialGradient(
-                colors = listOf(Color.Transparent, SpectralCyan.copy(alpha = 0.22f)),
-                center = Offset(w / 2f, h / 2f),
-                radius = maxOf(w, h) * 0.65f
-            )
-        )
-    }
-
-    // 15. Floating Virtual Joystick Visual
-    if (joystickAnchor != null && joystickKnob != null) {
-        drawCircle(
-            color = ParchmentIvory.copy(alpha = 0.14f),
-            radius = 95f,
-            center = joystickAnchor
-        )
-        drawCircle(
-            color = SpectralCyan.copy(alpha = 0.45f),
-            radius = 95f,
-            center = joystickAnchor,
-            style = Stroke(width = 2.5f)
-        )
-        drawCircle(
-            color = MoltenAmber.copy(alpha = 0.85f),
-            radius = 34f,
-            center = joystickKnob
-        )
     }
 }

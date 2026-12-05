@@ -91,6 +91,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
 import com.example.R
 import com.example.auth.signOutUser
 import com.example.data.CombatAspect
@@ -436,6 +437,21 @@ private fun CitadelTabContent(
                             .align(Alignment.BottomStart)
                             .padding(16.dp)
                     ) {
+                        Surface(
+                            color = CrimsonEmber.copy(alpha = 0.24f),
+                            shape = RoundedCornerShape(6.dp),
+                            border = BorderStroke(1.dp, CrimsonEmber.copy(alpha = 0.65f))
+                        ) {
+                            Text(
+                                text = "${selectedSector.difficultyLabelRu} • БОСС: ${selectedSector.bossTitleRu.uppercase()}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = ParchmentIvory,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
                         Text(
                             text = selectedSector.nameRu,
                             style = MaterialTheme.typography.headlineLarge,
@@ -515,15 +531,37 @@ private fun CitadelTabContent(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = sector.nameRu,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = if (isSelected) MoltenAmber else ParchmentIvory
+                                    )
+                                    Surface(
+                                        color = if (isSelected) MoltenAmber.copy(alpha = 0.2f) else CharcoalStone,
+                                        shape = RoundedCornerShape(6.dp)
+                                    ) {
+                                        Text(
+                                            text = sector.difficultyLabelRu,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isSelected) MoltenAmber else SpectralCyan,
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(2.dp))
                                 Text(
-                                    text = sector.nameRu,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = if (isSelected) MoltenAmber else ParchmentIvory
-                                )
-                                Text(
-                                    text = "${sector.wavesCount} волн • Награда x${sector.rewardMultiplier} • Мощь ${sector.recommendedPower}+",
+                                    text = "${sector.wavesCount} волн • x${sector.rewardMultiplier} • Мощь ${sector.recommendedPower}+",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MistGray
+                                )
+                                Text(
+                                    text = "Финал: ${sector.bossTitleRu}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CrimsonEmber
                                 )
                             }
                             if (isSelected) {
@@ -1070,6 +1108,17 @@ private fun ProfileTabContent(
                 Text(
                     text = stringResource(id = if (isCloudBacked) R.string.sign_out else R.string.switch_entry_mode),
                     fontWeight = FontWeight.SemiBold
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "Врата Пепла • Версия ${BuildConfig.VERSION_NAME}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MistGray
                 )
             }
         }

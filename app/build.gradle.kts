@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.chronogate.krmvxq"
     minSdk = 24
     targetSdk = 36
-    versionCode = 1
-    versionName = "1.0"
+    versionCode = 2
+    versionName = "1.1"
 
     val hasGoogleServices = file("google-services.json").exists()
     buildConfigField("boolean", "CLOUD_AUTH_ENABLED", hasGoogleServices.toString())
