@@ -6,8 +6,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -17,14 +19,15 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.example.audio.GameSoundEngine
+import com.example.audio.SoundEvent
 import com.example.auth.AuthScreen
 import com.example.auth.authStateFlow
 import com.example.data.AvatarStorage
 import com.example.data.LocalRoomRepository
-import com.example.data.SectorConfig
 import com.example.data.SentrySkin
 import com.example.data.SkillTreeStorage
-import com.example.data.WardenProfile
+import com.example.data.StoryDeckStorage
 import com.example.data.WardenRepository
 import com.example.data.WardenRoomDatabase
 import com.example.game.GameArenaScreen
@@ -53,7 +56,8 @@ class MainActivity : ComponentActivity() {
 private const val PREFS_ENTRY = "vrata_entry_prefs"
 private const val KEY_OFFLINE_MODE = "offline_mode_enabled"
 private const val KEY_SENTRY_SKIN = "selected_sentry_skin"
-private const val KEY_ABILITY_HINT_SHOWN = "ability_hint_shown"
+private const val KEY_ABILITY_HINT_COUNT = "ability_hint_count_v13"
+private const val KEY_SOUND_ENABLED = "sound_effects_enabled"
 
 @Composable
 fun AppNavigation() {
@@ -129,6 +133,23 @@ private fun AuthenticatedGameRoot(
     val prefs = remember(context) {
         context.getSharedPreferences(PREFS_ENTRY, Context.MODE_PRIVATE)
     }
+    var soundEnabled by remember {
+        mutableStateOf(prefs.getBoolean(KEY_SOUND_ENABLED, true))
+    }
+    var abilityHintCount by remember {
+        mutableIntStateOf(prefs.getInt(KEY_ABILITY_HINT_COUNT, 0))
+    }
+    LaunchedEffect(soundEnabled) {
+        GameSoundEngine.soundEnabled = soundEnabled
+    }
+    val onToggleSound = {
+        val next = !soundEnabled
+        soundEnabled = next
+        GameSoundEngine.soundEnabled = next
+        prefs.edit().putBoolean(KEY_SOUND_ENABLED, next).apply()
+        if (next) GameSoundEngine.play(SoundEvent.UI_CLICK)
+    }
+
     val sanctuaryViewModel: SanctuaryViewModel = viewModel(
         key = "${sessionKey}_${useCloud}",
         factory = viewModelFactory {
@@ -146,6 +167,7 @@ private fun AuthenticatedGameRoot(
                 val savedSkin = SentrySkin.fromRaw(prefs.getString(KEY_SENTRY_SKIN, null))
                 val savedSkillRanks = SkillTreeStorage.load(prefs, sessionKey)
                 val savedAvatar = AvatarStorage.loadAvatar(prefs, sessionKey)
+                val savedStoryDeck = StoryDeckStorage.load(prefs, sessionKey)
                 SanctuaryViewModel(
                     repository = repo,
                     defaultDisplayName = defaultDisplayName,
@@ -160,6 +182,10 @@ private fun AuthenticatedGameRoot(
                     initialAvatar = savedAvatar,
                     onAvatarPresetSelected = { preset ->
                         AvatarStorage.selectPreset(prefs, sessionKey, preset)
+                    },
+                    initialStoryDeck = savedStoryDeck,
+                    onStoryDeckPersisted = { state ->
+                        StoryDeckStorage.save(prefs, sessionKey, state)
                     }
                 )
             }
@@ -170,16 +196,21 @@ private fun AuthenticatedGameRoot(
     val currentBattle = battle
     if (currentBattle != null) {
         val showAbilityHint = remember(currentBattle) {
-            !prefs.getBoolean(KEY_ABILITY_HINT_SHOWN, false)
+            abilityHintCount < 3
         }
         GameArenaScreen(
             sector = currentBattle.sector,
             profile = currentBattle.profileSnapshot,
             sentrySkin = currentBattle.sentrySkin,
             skillRanks = currentBattle.skillRanks,
+            deckCardIds = currentBattle.deckCardIds,
+            soundEnabled = soundEnabled,
+            onToggleSound = onToggleSound,
             showAbilityHint = showAbilityHint,
-            onDismissAbilityHint = {
-                prefs.edit().putBoolean(KEY_ABILITY_HINT_SHOWN, true).apply()
+            onAbilityHintShown = {
+                val nextCount = (abilityHintCount + 1).coerceAtMost(3)
+                abilityHintCount = nextCount
+                prefs.edit().putInt(KEY_ABILITY_HINT_COUNT, nextCount).apply()
             },
             onRunFinished = { summary ->
                 sanctuaryViewModel.recordRun(
@@ -195,8 +226,10 @@ private fun AuthenticatedGameRoot(
     } else {
         SanctuaryScreen(
             viewModel = sanctuaryViewModel,
-            onLaunchExpedition = { sector, profile ->
-                sanctuaryViewModel.startBattle(sector = sector, profile = profile)
+            soundEnabled = soundEnabled,
+            onToggleSound = onToggleSound,
+            onLaunchExpedition = { profile ->
+                sanctuaryViewModel.startBattle(profile = profile)
             },
             onPickGalleryAvatar = { uri ->
                 val updated = AvatarStorage.saveGalleryPhoto(context, prefs, sessionKey, uri)

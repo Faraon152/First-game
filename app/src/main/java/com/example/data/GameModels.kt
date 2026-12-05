@@ -6,6 +6,11 @@ import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 
+enum class GameMode(val titleRu: String, val subtitleRu: String) {
+    STORY("Сюжет", "Поэтапная кампания с открытием башен и предметов"),
+    WAVES("Волны", "Весь арсенал открыт сразу • выбор сложности")
+}
+
 enum class CombatAspect(
     val titleRu: String,
     val subtitleRu: String,
@@ -72,6 +77,32 @@ enum class ArenaTheme(
     VOID_SANCTUM("Астральный Алтарь", "Средоточие теневых рун")
 }
 
+enum class BossArchetype(
+    val titleRu: String,
+    val mechanicSummaryRu: String
+) {
+    SPLITTER(
+        titleRu = "Гидра Деления",
+        mechanicSummaryRu = "При гибели делится на 2 эха, а затем на 5 фантомов по всем линиям"
+    ),
+    CHRONO_ARCHITECT(
+        titleRu = "Архитектор Разлома",
+        mechanicSummaryRu = "Смещает время, замораживает случайную башню и вызывает исказителей"
+    ),
+    REAPER_OVERLORD(
+        titleRu = "Повелитель Врат",
+        mechanicSummaryRu = "Кровавые волны на 66% и 33% HP, веерные залпы и призыв налётчиков"
+    ),
+    ASH_EMPEROR(
+        titleRu = "Владыка Пепла",
+        mechanicSummaryRu = "Обрушивает метеоры на башни и ведёт бронированный авангард"
+    ),
+    GATE_ABSOLUTE(
+        titleRu = "Абсолют Хроно-Врат",
+        mechanicSummaryRu = "Создаёт теневого двойника на 50% HP, телепортируется и бьёт залпами"
+    )
+}
+
 enum class SentryType(
     val titleRu: String,
     val shortTitleRu: String,
@@ -79,33 +110,114 @@ enum class SentryType(
     val roleRu: String,
     val maxHp: Float
 ) {
-    HARVESTER(
-        titleRu = "Жнец Эссенции",
-        shortTitleRu = "Жнец",
-        essenceCost = 45,
-        roleRu = "Создаёт сферы эссенции каждые 5.8с для постройки и улучшения башен",
-        maxHp = 110f
-    ),
     FROST_OBELISK(
         titleRu = "Обелиск Хлада",
         shortTitleRu = "Хлад",
-        essenceCost = 65,
+        essenceCost = 70,
         roleRu = "Стреляет по линии ледяными зарядами и замедляет врагов",
-        maxHp = 150f
+        maxHp = 155f
+    ),
+    HARVESTER(
+        titleRu = "Жнец Эссенции",
+        shortTitleRu = "Жнец",
+        essenceCost = 50,
+        roleRu = "Создаёт сферы эссенции каждые 5.6с для постройки и улучшения башен",
+        maxHp = 115f
+    ),
+    BASTION_WALL(
+        titleRu = "Бастионный Щит",
+        shortTitleRu = "Щит",
+        essenceCost = 60,
+        roleRu = "Сверхпрочный заслон (460 HP), сдерживает орду и возвращает урон вблизи",
+        maxHp = 460f
     ),
     EMBER_BALLISTA(
         titleRu = "Пепельная Баллиста",
         shortTitleRu = "Баллиста",
-        essenceCost = 85,
+        essenceCost = 100,
         roleRu = "Пробивает всю линию насквозь мощными огненными болтами",
-        maxHp = 135f
+        maxHp = 140f
+    ),
+    LIGHTNING_SPIRE(
+        titleRu = "Грозовой Шпиль",
+        shortTitleRu = "Молния",
+        essenceCost = 110,
+        roleRu = "Бьёт цепной молнией сразу по 3 врагам на соседних линиях",
+        maxHp = 150f
     ),
     VOID_MONOLITH(
         titleRu = "Монолит Бездны",
         shortTitleRu = "Монолит",
+        essenceCost = 130,
+        roleRu = "Бьёт импульсной волной по области вокруг себя, сбивая броню",
+        maxHp = 215f
+    ),
+    SUN_ALTAR(
+        titleRu = "Алтарь Ярости",
+        shortTitleRu = "Алтарь",
         essenceCost = 120,
-        roleRu = "Бьёт импульсной волной по области вокруг себя",
-        maxHp = 210f
+        roleRu = "Ускоряет атаку (+30%) и постепенно чинит соседних стражей",
+        maxHp = 180f
+    ),
+    ASH_MORTAR(
+        titleRu = "Пепельная Мортира",
+        shortTitleRu = "Мортира",
+        essenceCost = 150,
+        roleRu = "Накрывает скопления врагов разрывными снарядами на любой линии",
+        maxHp = 165f
+    )
+}
+
+enum class TacticalItemType(
+    val titleRu: String,
+    val shortTitleRu: String,
+    val essenceCost: Int,
+    val roleRu: String,
+    val cooldownSec: Float,
+    val isPassive: Boolean = false
+) {
+    ASH_MINE(
+        titleRu = "Руническая Мина",
+        shortTitleRu = "Мина",
+        essenceCost = 40,
+        roleRu = "Ставится на клетку. Взрывается при контакте с врагом (240 урона по области)",
+        cooldownSec = 5f
+    ),
+    CHRONO_TRAP(
+        titleRu = "Хроно-Капкан",
+        shortTitleRu = "Капкан",
+        essenceCost = 50,
+        roleRu = "Замораживает всех врагов на выбранной линии на 4.5 секунды",
+        cooldownSec = 9f
+    ),
+    ESSENCE_VIAL(
+        titleRu = "Фляга Эссенции",
+        shortTitleRu = "Фляга",
+        essenceCost = 0,
+        roleRu = "Пассивно: +30 стартовой эссенции и +15% к радиусу сбора сфер",
+        cooldownSec = 0f,
+        isPassive = true
+    ),
+    GATE_REPAIR_SEAL(
+        titleRu = "Печать Починки",
+        shortTitleRu = "Починка",
+        essenceCost = 50,
+        roleRu = "Восстанавливает +85 HP Вратам Цитадели и лечит всех стражей на 45%",
+        cooldownSec = 11f
+    ),
+    WAR_HORN(
+        titleRu = "Боевой Горн",
+        shortTitleRu = "Горн",
+        essenceCost = 60,
+        roleRu = "Ускоряет стрельбу всех башен на +55% и даёт Шквал Огня на 7 секунд",
+        cooldownSec = 13f
+    ),
+    METEOR_SCROLL(
+        titleRu = "Свиток Метеора",
+        shortTitleRu = "Метеор",
+        essenceCost = 70,
+        roleRu = "Обрушивает огненный метеор на выбранную клетку (310 урона и оглушение)",
+        cooldownSec = 10f
     )
 }
 
@@ -118,7 +230,11 @@ data class SectorConfig(
     val difficultyMultiplier: Float,
     val recommendedPower: Int,
     val rewardMultiplier: Float,
-    val bossTitleRu: String
+    val bossTitleRu: String,
+    val bossArchetype: BossArchetype = BossArchetype.SPLITTER,
+    val storyStageNumber: Int = 0,
+    val preferredTheme: ArenaTheme? = null,
+    val unlockRewardSummaryRu: String = ""
 )
 
 val GAME_SECTORS = listOf(
@@ -126,45 +242,49 @@ val GAME_SECTORS = listOf(
         id = "bastion_ash",
         nameRu = "Бастион Пепла",
         difficultyLabelRu = "ЛЁГКАЯ",
-        loreRu = "Внешний двор разрушенной цитадели. Идеально для калибровки клинка и рун.",
+        loreRu = "Внешний двор разрушенной цитадели. Противники идут с нарастающим натиском.",
         wavesCount = 6,
         difficultyMultiplier = 1.0f,
         recommendedPower = 1,
         rewardMultiplier = 1.0f,
-        bossTitleRu = "Страж Внешних Врат"
+        bossTitleRu = "Гидра Деления",
+        bossArchetype = BossArchetype.SPLITTER
     ),
     SectorConfig(
         id = "chrono_hall",
         nameRu = "Зал Хроноса",
         difficultyLabelRu = "СРЕДНЯЯ",
-        loreRu = "Разлом времени, где стрелки и подрывники атакуют сквозь туман.",
+        loreRu = "Разлом времени со стрелками, подрывниками и жрецами исцеления.",
         wavesCount = 8,
-        difficultyMultiplier = 1.35f,
+        difficultyMultiplier = 1.38f,
         recommendedPower = 4,
         rewardMultiplier = 1.45f,
-        bossTitleRu = "Архитектор Разлома"
+        bossTitleRu = "Архитектор Разлома",
+        bossArchetype = BossArchetype.CHRONO_ARCHITECT
     ),
     SectorConfig(
         id = "reaper_abyss",
         nameRu = "Бездна Жнеца",
         difficultyLabelRu = "ТЯЖЁЛАЯ",
-        loreRu = "Глубокий рубеж. Щитоносцы, призыватели и Повелитель Врат идут на штурм.",
+        loreRu = "Глубокий рубеж. Чумные носители, берсерки и Повелитель Врат штурмуют Врата.",
         wavesCount = 11,
-        difficultyMultiplier = 1.75f,
+        difficultyMultiplier = 1.82f,
         recommendedPower = 8,
         rewardMultiplier = 2.0f,
-        bossTitleRu = "Повелитель Врат"
+        bossTitleRu = "Повелитель Врат",
+        bossArchetype = BossArchetype.REAPER_OVERLORD
     ),
     SectorConfig(
         id = "ember_citadel",
         nameRu = "Пепельный Предел",
         difficultyLabelRu = "КОШМАР",
-        loreRu = "Огненное сердце крепости. Колоссы пепла и исказители прорывают оборону.",
+        loreRu = "Огненное сердце крепости. Морозные ткачи, колоссы и метеоритный Владыка.",
         wavesCount = 14,
-        difficultyMultiplier = 2.20f,
+        difficultyMultiplier = 2.30f,
         recommendedPower = 14,
         rewardMultiplier = 2.7f,
-        bossTitleRu = "Владыка Пепла"
+        bossTitleRu = "Владыка Пепла",
+        bossArchetype = BossArchetype.ASH_EMPEROR
     ),
     SectorConfig(
         id = "eternal_rift",
@@ -172,10 +292,11 @@ val GAME_SECTORS = listOf(
         difficultyLabelRu = "ЛЕГЕНДА",
         loreRu = "Предельная реальность за Вратами. Беспрерывный натиск всех элит и Абсолюта.",
         wavesCount = 18,
-        difficultyMultiplier = 2.75f,
+        difficultyMultiplier = 2.85f,
         recommendedPower = 20,
         rewardMultiplier = 3.6f,
-        bossTitleRu = "Абсолют Хроно-Врат"
+        bossTitleRu = "Абсолют Хроно-Врат",
+        bossArchetype = BossArchetype.GATE_ABSOLUTE
     )
 )
 
@@ -185,7 +306,7 @@ data class WardenProfile(
     @DocumentId val id: String = "",
     val userId: String = "",
     val displayName: String = "Хранитель Врат",
-    val ashShards: Long = 80L,
+    val ashShards: Long = 60L,
     val bestWave: Long = 0L,
     val bestScore: Long = 0L,
     val totalKills: Long = 0L,

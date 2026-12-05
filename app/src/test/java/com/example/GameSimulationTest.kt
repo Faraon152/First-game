@@ -272,5 +272,190 @@ class GameSimulationTest {
         assertNotNull(summary)
         assertTrue((summary?.shardsEarned ?: 999) < 40)
     }
+
+    @Test
+    fun splitterBossSplitsTwiceAcrossAllLanesAndTriggersImmediateVictory() {
+        val splitterSector = GAME_SECTORS.first()
+        val sim = GameSimulation(splitterSector, testProfile(), layoutSeed = 13L)
+        sim.autoFireEnabled = false
+        sim.currentWave = splitterSector.wavesCount
+        sim.waveEnemiesRemainingToSpawn = 1
+        sim.spawnTimer = 0f
+        sim.step(0.02f)
+
+        val gen0 = requireNotNull(sim.activeBoss())
+        assertEquals(0, gen0.splitGeneration)
+
+        // Kill Gen 0 -> spawns 2 Twin Echoes on lanes 1 & 3
+        gen0.hp = 5f
+        sim.playerX = gen0.x - 0.04f
+        sim.playerY = gen0.y
+        sim.attackCooldown = 0f
+        sim.triggerPrimaryAttack()
+        assertNull(sim.finishedSummary)
+        val twins = sim.activeBosses()
+        assertEquals(2, twins.size)
+        assertTrue(twins.all { it.splitGeneration == 1 })
+        assertEquals(setOf(1, 3), twins.map { it.lane }.toSet())
+
+        // Kill both Twins -> spawns 5 Line Phantoms covering ALL 5 lanes 0..4
+        for (twin in twins) {
+            twin.hp = 5f
+            sim.playerX = twin.x - 0.04f
+            sim.playerY = twin.y
+            sim.attackCooldown = 0f
+            sim.triggerPrimaryAttack()
+        }
+        assertNull(sim.finishedSummary)
+        val phantoms = sim.activeBosses()
+        assertEquals(5, phantoms.size)
+        assertTrue(phantoms.all { it.splitGeneration == 2 })
+        assertEquals(setOf(0, 1, 2, 3, 4), phantoms.map { it.lane }.toSet())
+
+        // Add a stray regular minion to confirm defeating the boss ends the level immediately
+        sim.enemies.add(
+            com.example.game.EnemyUnit(
+                id = 9999,
+                kind = EnemyKind.WRAITH,
+                lane = 0,
+                x = 0.85f,
+                y = sim.laneCenterY(0),
+                hp = 50f,
+                maxHp = 50f
+            )
+        )
+
+        for (phantom in phantoms) {
+            phantom.hp = 5f
+            sim.playerX = phantom.x - 0.04f
+            sim.playerY = phantom.y
+            sim.attackCooldown = 0f
+            sim.triggerPrimaryAttack()
+        }
+
+        assertTrue(sim.bossKilled)
+        val summary = sim.finishedSummary
+        assertNotNull(summary)
+        assertTrue(summary?.victory == true)
+        assertTrue(summary?.bossDefeated == true)
+        assertTrue(sim.enemies.isEmpty())
+    }
+
+    @Test
+    fun newSentriesAndTacticalItemsWorkInCombat() {
+        val sector = GAME_SECTORS[1]
+        val deckWithVial = listOf(
+            "S:${SentryType.BASTION_WALL.name}",
+            "S:${SentryType.LIGHTNING_SPIRE.name}",
+            "S:${SentryType.SUN_ALTAR.name}",
+            "S:${SentryType.ASH_MORTAR.name}",
+            "I:${com.example.data.TacticalItemType.ESSENCE_VIAL.name}",
+            "I:${com.example.data.TacticalItemType.METEOR_SCROLL.name}"
+        )
+        val baseSim = GameSimulation(sector, testProfile(), deckCardIds = emptyList(), layoutSeed = 5L)
+        val sim = GameSimulation(sector, testProfile(), deckCardIds = deckWithVial, layoutSeed = 5L)
+        assertEquals(baseSim.essence + 30, sim.essence)
+        assertTrue(sim.orbMagnetRadius > baseSim.orbMagnetRadius)
+
+        sim.essence = 900
+        assertTrue(sim.tryPlaceOrReclaimSentry(2, 3, SentryType.BASTION_WALL, false))
+        assertTrue(sim.tryPlaceOrReclaimSentry(2, 1, SentryType.LIGHTNING_SPIRE, false))
+        assertTrue(sim.tryPlaceOrReclaimSentry(1, 1, SentryType.SUN_ALTAR, false))
+        assertTrue(sim.tryPlaceOrReclaimSentry(3, 0, SentryType.ASH_MORTAR, false))
+
+        sim.gateHp = 80f
+        assertTrue(sim.tryUseTacticalItem(com.example.data.TacticalItemType.GATE_REPAIR_SEAL))
+        assertTrue(sim.gateHp > 80f)
+
+        assertTrue(sim.tryUseTacticalItem(com.example.data.TacticalItemType.WAR_HORN))
+        assertTrue(sim.warHornTimer > 0f)
+
+        assertTrue(sim.tryUseTacticalItem(com.example.data.TacticalItemType.ASH_MINE, lane = 2, col = 4))
+        assertEquals(1, sim.traps.size)
+
+        val target = com.example.game.EnemyUnit(
+            id = 8888,
+            kind = EnemyKind.BRUTE,
+            lane = 2,
+            x = sim.colCenterX(2),
+            y = sim.laneCenterY(2),
+            hp = 400f,
+            maxHp = 400f
+        )
+        sim.enemies.add(target)
+        assertTrue(sim.tryUseTacticalItem(com.example.data.TacticalItemType.CHRONO_TRAP, lane = 2))
+        assertTrue(target.freezeTimer > 0f)
+
+        assertTrue(sim.tryUseTacticalItem(com.example.data.TacticalItemType.METEOR_SCROLL, lane = 2, col = 2))
+        assertTrue(target.hp < 400f)
+
+        sim.sentries.forEach { it.cooldown = 0f }
+        sim.step(0.04f)
+        assertTrue(sim.lightningBolts.isNotEmpty() || sim.mortarShells.isNotEmpty())
+    }
+
+    @Test
+    fun storyProgressionStartsWithSingleTowerAndUnlocksCards() {
+        val unlocked0 = com.example.data.DeckCodec.unlockedStoryCardIds(0)
+        assertEquals(setOf("S:${SentryType.FROST_OBELISK.name}"), unlocked0)
+
+        val unlocked1 = com.example.data.DeckCodec.unlockedStoryCardIds(1)
+        assertTrue("S:${SentryType.HARVESTER.name}" in unlocked1)
+        assertFalse("S:${SentryType.BASTION_WALL.name}" in unlocked1)
+
+        val unlocked3 = com.example.data.DeckCodec.unlockedStoryCardIds(3)
+        assertTrue("S:${SentryType.BASTION_WALL.name}" in unlocked3)
+        assertTrue("I:${com.example.data.TacticalItemType.ASH_MINE.name}" in unlocked3)
+
+        // Stage 1 without Harvester spawns passive sky essence orbs over time
+        val stage1 = com.example.data.STORY_STAGES.first()
+        val sim = GameSimulation(
+            sector = stage1.sector,
+            profile = testProfile(),
+            deckCardIds = unlocked0.toList(),
+            layoutSeed = 21L
+        )
+        val startEssence = sim.essence
+        assertTrue(sim.orbs.isEmpty())
+        repeat(100) { sim.step(0.03f) }
+        assertTrue(sim.orbs.isNotEmpty() || sim.essence > startEssence)
+    }
+
+    @Test
+    fun soundEventsAreQueuedAndDrainedDuringSimulation() {
+        val sim = GameSimulation(GAME_SECTORS.first(), testProfile(), layoutSeed = 17L)
+        sim.essence = 300
+        sim.tryPlaceOrReclaimSentry(1, 1, SentryType.FROST_OBELISK, false)
+        sim.attackCooldown = 0f
+        sim.triggerPrimaryAttack()
+        val sounds = sim.drainSounds()
+        assertTrue(com.example.audio.SoundEvent.PLACE_SENTRY in sounds)
+        assertTrue(com.example.audio.SoundEvent.SLASH in sounds)
+        assertTrue(com.example.audio.SoundEvent.BOLT in sounds)
+        assertTrue(sim.drainSounds().isEmpty())
+    }
+
+    @Test
+    fun playfieldShiftedRightAndPricesAreCleanMultiplesOfTen() {
+        assertTrue(com.example.game.GATE_LINE_X >= 0.15f)
+        assertTrue(com.example.game.GRID_LEFT > com.example.game.GATE_LINE_X)
+        assertTrue(com.example.game.GRID_RIGHT > com.example.game.GRID_LEFT)
+
+        SentryType.entries.forEach { s ->
+            assertEquals("Tower ${s.name} cost must be multiple of 10", 0, s.essenceCost % 10)
+        }
+        com.example.data.TacticalItemType.entries.filter { !it.isPassive }.forEach { item ->
+            assertEquals("Item ${item.name} cost must be multiple of 10", 0, item.essenceCost % 10)
+        }
+
+        val sim = GameSimulation(GAME_SECTORS.first(), testProfile(), layoutSeed = 3L)
+        sim.essence = 500
+        assertNull(sim.gridCellAt(0.08f, 0.50f))
+        assertTrue(sim.tryPlaceOrReclaimSentry(2, 0, SentryType.FROST_OBELISK, false))
+        val sentry = requireNotNull(sim.sentryAt(2, 0))
+        val cost2 = requireNotNull(sim.sentryUpgradeCost(sentry))
+        assertEquals(0, cost2 % 10)
+    }
 }
+
 

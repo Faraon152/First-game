@@ -1,10 +1,15 @@
 package com.example.game
 
+import com.example.audio.SoundEvent
+import com.example.data.ALL_DECK_CARDS
 import com.example.data.ArenaTheme
+import com.example.data.BossArchetype
 import com.example.data.CombatAspect
+import com.example.data.DEFAULT_WAVES_DECK_IDS
 import com.example.data.SectorConfig
 import com.example.data.SentrySkin
 import com.example.data.SentryType
+import com.example.data.TacticalItemType
 import com.example.data.WardenProfile
 import kotlin.math.PI
 import kotlin.math.atan2
@@ -17,11 +22,11 @@ import kotlin.random.Random
 
 const val ARENA_LANES = 5
 const val ARENA_COLS = 5
-const val GRID_LEFT = 0.11f
-const val GRID_RIGHT = 0.71f
+const val GRID_LEFT = 0.19f
+const val GRID_RIGHT = 0.78f
 const val GRID_TOP = 0.08f
 const val GRID_BOTTOM = 0.92f
-const val GATE_LINE_X = 0.085f
+const val GATE_LINE_X = 0.165f
 
 enum class EnemyKind(
     val titleRu: String,
@@ -29,19 +34,38 @@ enum class EnemyKind(
     val speed: Float,
     val damage: Float,
     val scoreValue: Int,
-    val radiusNorm: Float
+    val radiusNorm: Float,
+    val abilitySummaryRu: String = ""
 ) {
-    WRAITH("Пепельный Скиталец", 78f, 0.078f, 14f, 45, 0.024f),
-    BRUTE("Железный Страж", 185f, 0.048f, 24f, 95, 0.033f),
-    MARKSMAN("Хроно-Стрелок", 86f, 0.056f, 16f, 75, 0.025f),
-    STALKER("Теневой Прыгун", 68f, 0.120f, 18f, 65, 0.022f),
-    SAPPER("Взрывной Подрывник", 62f, 0.126f, 38f, 85, 0.024f),
-    NECROMANCER("Пепельный Призыватель", 112f, 0.044f, 18f, 130, 0.029f),
-    SHIELD_BEARER("Бастионный Щитоносец", 142f, 0.052f, 22f, 120, 0.031f),
-    CHRONO_PHANTOM("Исказитель Времени", 88f, 0.112f, 20f, 115, 0.025f),
-    ASH_COLOSSUS("Пепельный Колосс", 225f, 0.038f, 28f, 165, 0.036f),
-    VOID_LEECH("Пожиратель Искры", 76f, 0.108f, 18f, 120, 0.023f),
-    BOSS("Повелитель Врат", 740f, 0.036f, 38f, 600, 0.048f)
+    WRAITH("Пепельный Скиталец", 78f, 0.080f, 14f, 45, 0.024f, "Быстрый пехотинец наступления"),
+    SCARAB("Пепельный Скарабей", 44f, 0.146f, 11f, 35, 0.018f, "Мелкий стремительный рой"),
+    BRUTE("Железный Страж", 195f, 0.048f, 24f, 95, 0.033f, "Тяжёлый танк ближнего боя"),
+    MARKSMAN("Хроно-Стрелок", 90f, 0.056f, 17f, 75, 0.025f, "Обстреливает издали багровыми болтами"),
+    STALKER("Теневой Прыгун", 72f, 0.122f, 18f, 65, 0.022f, "Совершает рывки вперёд к Вратам"),
+    SAPPER("Взрывной Подрывник", 66f, 0.128f, 38f, 85, 0.024f, "Взрывается при контакте или в толпе"),
+    NECROMANCER("Пепельный Призыватель", 118f, 0.044f, 18f, 130, 0.029f, "Призывает Скитальцев и бьёт зарядами"),
+    SHIELD_BEARER("Бастионный Щитоносец", 150f, 0.052f, 22f, 120, 0.031f, "Носит передний энергетический щит"),
+    CHRONO_PHANTOM("Исказитель Времени", 94f, 0.112f, 20f, 115, 0.025f, "Меняет линии и устойчив к Хроно"),
+    ASH_COLOSSUS("Пепельный Колосс", 240f, 0.039f, 28f, 165, 0.036f, "Сейсмический удар вокруг себя"),
+    VOID_LEECH("Пожиратель Искры", 80f, 0.110f, 18f, 120, 0.023f, "Высасывает Хроно-энергию при попадании"),
+    BERSERKER("Яростный Берсерк", 136f, 0.072f, 25f, 125, 0.028f, "Ускоряется при падении HP ниже 50%"),
+    FROST_WEAVER("Морозный Ткач", 122f, 0.050f, 18f, 135, 0.027f, "Замедляет башни ледяными сферами"),
+    PLAGUE_CARRIER("Чумной Носитель", 168f, 0.048f, 22f, 140, 0.031f, "Распадается на 2 Скарабеев после смерти"),
+    HEALER_ACOLYTE("Жрец Пепла", 104f, 0.045f, 14f, 130, 0.026f, "Лечит раненых союзников импульсом"),
+    BOSS("Владыка Рубежа", 780f, 0.036f, 38f, 650, 0.048f, "Уникальный босс сектора")
+}
+
+enum class EnemyVariant(
+    val titleRu: String,
+    val speedMult: Float = 1f,
+    val hpMult: Float = 1f
+) {
+    NORMAL("Обычный"),
+    SWIFT("Стремительный", speedMult = 1.28f),
+    ARMORED("Панцирный", hpMult = 1.38f),
+    VOLATILE("Взрывной"),
+    VAMPIRIC("Кровожадный"),
+    SPECTRAL("Призрачный")
 }
 
 enum class PowerUpType(
@@ -53,7 +77,7 @@ enum class PowerUpType(
     POWER_SURGE("Ярость Пепла", "+75% урон героя и башен", 8f),
     CHRONO_SURGE("Хроно-Импульс", "+45 Хроно и x2 реген", 7f),
     GATE_AEGIS("Щит Врат", "+55 HP Вратам и герою", 0f),
-    ESSENCE_BURST("Кладезь", "+35 Эссенции", 0f)
+    ESSENCE_BURST("Кладезь", "+30 Эссенции", 0f)
 }
 
 enum class TileModifierKind(
@@ -62,21 +86,11 @@ enum class TileModifierKind(
 ) {
     POWER_RUNE("Руна Мощи", "+22% урона башне"),
     HASTE_CONDUIT("Поток Времени", "+25% темпа башне"),
-    CURSED_STONE("Проклятая Плита", "+4 эсс. с врагов, но они быстрее")
+    CURSED_STONE("Проклятая Плита", "+3 эсс. с врагов, но они быстрее")
 }
 
-data class ArenaTileMod(
-    val lane: Int,
-    val col: Int,
-    val kind: TileModifierKind
-)
-
-data class ArenaDecal(
-    val x: Float,
-    val y: Float,
-    val size: Float,
-    val variant: Int
-)
+data class ArenaTileMod(val lane: Int, val col: Int, val kind: TileModifierKind)
+data class ArenaDecal(val x: Float, val y: Float, val size: Float, val variant: Int)
 
 data class PowerUpDrop(
     val id: Int,
@@ -98,12 +112,25 @@ data class PlacedSentry(
     var maxHp: Float,
     var level: Int = 1,
     var cooldown: Float = 0.4f,
-    var pulseAnim: Float = 0f
+    var pulseAnim: Float = 0f,
+    var freezeTimer: Float = 0f,
+    var sunBuffTimer: Float = 0f
+)
+
+data class PlacedTrap(
+    val id: Int,
+    val lane: Int,
+    val col: Int,
+    val x: Float,
+    val y: Float,
+    var armTimer: Float = 0.65f,
+    val damage: Float = 240f
 )
 
 data class EnemyUnit(
     val id: Int,
     val kind: EnemyKind,
+    val variant: EnemyVariant = EnemyVariant.NORMAL,
     val lane: Int,
     var x: Float,
     var y: Float,
@@ -114,11 +141,15 @@ data class EnemyUnit(
     val isSummon: Boolean = false,
     var attackCooldown: Float = 0.8f,
     var chillTimer: Float = 0f,
+    var freezeTimer: Float = 0f,
     var aimTelegraph: Float = 0f,
     var hitFlash: Float = 0f,
     var jumpCooldown: Float = 2.8f,
     var specialCooldown: Float = 3.2f,
-    var enrageApplied: Boolean = false
+    var enrageApplied: Boolean = false,
+    val bossArchetype: BossArchetype? = null,
+    val splitGeneration: Int = 0,
+    var phaseThresholdTriggered: Int = 0
 )
 
 data class Projectile(
@@ -131,9 +162,40 @@ data class Projectile(
     val damage: Float,
     val piercing: Boolean = false,
     val chills: Boolean = false,
-    val colorType: Int = 0, // 0=amber bolt, 1=frost, 2=ballista, 3=enemy crimson
+    val slowsSentry: Boolean = false,
+    val colorType: Int = 0, // 0=amber, 1=frost, 2=ballista, 3=enemy crimson, 4=void, 5=ice enemy
     var life: Float = 2.6f,
     val hitIds: MutableSet<Int> = mutableSetOf()
+)
+
+data class MortarShell(
+    val id: Int,
+    val startX: Float,
+    val startY: Float,
+    val targetX: Float,
+    val targetY: Float,
+    var x: Float = startX,
+    var y: Float = startY,
+    var progress: Float = 0f,
+    val duration: Float = 0.85f,
+    val damage: Float,
+    val splashRadius: Float
+)
+
+data class BossMeteorStrike(
+    val id: Int,
+    val x: Float,
+    val y: Float,
+    var timer: Float = 1.65f,
+    val maxTimer: Float = 1.65f,
+    val radius: Float = 0.13f,
+    val damage: Float = 52f
+)
+
+data class LightningBoltEffect(
+    val points: List<Pair<Float, Float>>,
+    var life: Float = 0.24f,
+    val maxLife: Float = 0.24f
 )
 
 data class EssenceOrb(
@@ -142,7 +204,7 @@ data class EssenceOrb(
     var y: Float,
     val amount: Int,
     val healsPlayer: Boolean = false,
-    var life: Float = 14f
+    var life: Float = 15f
 )
 
 data class SlashArcEffect(
@@ -159,7 +221,7 @@ data class ShockwaveEffect(
     val x: Float,
     val y: Float,
     val maxRadius: Float,
-    val colorType: Int, // 0=amber, 1=cyan chrono, 2=crimson, 3=violet void
+    val colorType: Int, // 0=amber, 1=cyan, 2=crimson, 3=violet, 4=jade heal
     var life: Float = 0.42f,
     val maxLife: Float = 0.42f
 )
@@ -186,7 +248,7 @@ data class FloatingCallout(
     val text: String,
     var x: Float,
     var y: Float,
-    val colorType: Int, // 0=amber, 1=cyan, 2=crimson, 3=jade
+    val colorType: Int,
     var life: Float = 0.85f,
     val maxLife: Float = 0.85f
 )
@@ -201,7 +263,8 @@ data class RunSummary(
     val shardsEarned: Int,
     val durationSec: Int,
     val bossDefeated: Boolean = false,
-    val locationName: String = ""
+    val locationName: String = "",
+    val storyStageNumber: Int = 0
 )
 
 class GameSimulation(
@@ -209,6 +272,7 @@ class GameSimulation(
     val profile: WardenProfile,
     val sentrySkin: SentrySkin = SentrySkin.RUNIC,
     val skillRanks: Map<String, Int> = emptyMap(),
+    val deckCardIds: List<String> = DEFAULT_WAVES_DECK_IDS,
     layoutSeed: Long = System.nanoTime()
 ) {
     val aspect: CombatAspect = profile.aspectEnum()
@@ -244,16 +308,33 @@ class GameSimulation(
     private val wardTier = profile.wardLevel.toInt().coerceIn(1, 10)
     private val vitalityTier = profile.vitalityLevel.toInt().coerceIn(1, 10)
 
+    private val hasEssenceVial = "I:${TacticalItemType.ESSENCE_VIAL.name}" in deckCardIds
+    private val hasHarvesterInDeck = "S:${SentryType.HARVESTER.name}" in deckCardIds
+
     private var nextEntityId = 1
+    val pendingSounds = mutableListOf<SoundEvent>()
+
+    private fun emitSound(event: SoundEvent) {
+        if (pendingSounds.size < 24) {
+            pendingSounds.add(event)
+        }
+    }
+
+    fun drainSounds(): List<SoundEvent> {
+        if (pendingSounds.isEmpty()) return emptyList()
+        val copy = pendingSounds.toList()
+        pendingSounds.clear()
+        return copy
+    }
 
     // Procedural Arena Location & Tactical Tile Modifiers
     private val layoutRng = Random(layoutSeed)
-    val arenaTheme: ArenaTheme = ArenaTheme.entries[layoutRng.nextInt(ArenaTheme.entries.size)]
+    val arenaTheme: ArenaTheme = sector.preferredTheme ?: ArenaTheme.entries[layoutRng.nextInt(ArenaTheme.entries.size)]
     val tileModifiers: List<ArenaTileMod> = generateTileModifiers(layoutRng)
     val arenaDecals: List<ArenaDecal> = generateArenaDecals(layoutRng)
 
     // Warden state
-    var playerX = 0.22f
+    var playerX = 0.28f
     var playerY = 0.50f
     var facingAngle = 0f
     var playerMaxHp = 120f + (vitalityTier - 1) * 18f + vitGateRank * 20f
@@ -269,30 +350,35 @@ class GameSimulation(
     val wardenRespawnDuration: Float = (15f - vitRespawnRank * 1.5f).coerceAtLeast(9f)
     val isWardenDead: Boolean get() = playerRespawnTimer > 0f
 
-    // Enlarged Essence & Power-Up Collection Radii (upgraded further via Magnet skill node)
-    val orbMagnetRadius: Float = 0.30f * (1f + wardMagnetRank * 0.22f)
-    val orbPickupRadius: Float = 0.075f * (1f + wardMagnetRank * 0.16f)
-    val orbPullSpeed: Float = 0.82f * (1f + wardMagnetRank * 0.18f)
+    // Enlarged Essence & Power-Up Collection Radii (+ optional Essence Vial artifact)
+    private val vialRadiusBonus = if (hasEssenceVial) 1.15f else 1f
+    val orbMagnetRadius: Float = 0.30f * (1f + wardMagnetRank * 0.22f) * vialRadiusBonus
+    val orbPickupRadius: Float = 0.075f * (1f + wardMagnetRank * 0.16f) * vialRadiusBonus
+    val orbPullSpeed: Float = 0.82f * (1f + wardMagnetRank * 0.18f) * vialRadiusBonus
 
-    // Temporary Power-Up Buff Timers
+    // Buff & Item Timers
     var rapidFireTimer = 0f
     var powerSurgeTimer = 0f
     var chronoSurgeTimer = 0f
+    var warHornTimer = 0f
+    private var passiveSkyEssenceTimer = 2.5f
+    val itemCooldowns = mutableMapOf<TacticalItemType, Float>()
 
-    // Chrono-Shift (Time Recoil!)
+    // Chrono-Shift
     val chronoMaxEnergy = 100f + chronoPoolRank * 15f
     var chronoEnergy = (65f + chronoPoolRank * 10f).coerceAtMost(chronoMaxEnergy)
     var chronoActive = false
 
-    // Soul Nova (Diablo AoE blast)
+    // Soul Nova
     var novaCharge = 35f
     val novaMaxCharge = 100f
 
-    // Gate & Economy (PvZ)
+    // Gate & Economy
     var gateMaxHp = 220f + (vitalityTier - 1) * 32f + vitGateRank * 45f
     var gateHp = gateMaxHp
-    var essence = 95 + (wardTier - 1) * 10 + coreRank * 10 + wardStartRank * 18 +
-        if (aspect == CombatAspect.OBELISK) 35 else 0
+    var essence = 100 + (wardTier - 1) * 10 + coreRank * 10 + wardStartRank * 18 +
+        (if (aspect == CombatAspect.OBELISK) 35 else 0) +
+        (if (hasEssenceVial) 30 else 0)
 
     // Wave & Score
     var currentWave = 1
@@ -308,12 +394,13 @@ class GameSimulation(
     var comboCount = 0
     var comboTimer = 0f
     var bossKilled = false
+    private var splitterFirstTwinDone = false
+    private var bossSpawnedThisRun = false
 
     // Visual juice & Controls
     var screenShake = 0f
     var autoFireEnabled = true
     var doubleSpeedEnabled = false
-
     val maxSentryLevel = 3
 
     // Input vector
@@ -322,8 +409,12 @@ class GameSimulation(
 
     // Active entities
     val sentries = mutableListOf<PlacedSentry>()
+    val traps = mutableListOf<PlacedTrap>()
     val enemies = mutableListOf<EnemyUnit>()
     val projectiles = mutableListOf<Projectile>()
+    val mortarShells = mutableListOf<MortarShell>()
+    val meteorStrikes = mutableListOf<BossMeteorStrike>()
+    val lightningBolts = mutableListOf<LightningBoltEffect>()
     val orbs = mutableListOf<EssenceOrb>()
     val powerUpDrops = mutableListOf<PowerUpDrop>()
     val slashes = mutableListOf<SlashArcEffect>()
@@ -360,8 +451,8 @@ class GameSimulation(
         return mods
     }
 
-    private fun generateArenaDecals(rng: Random): List<ArenaDecal> {
-        return List(14) {
+    private fun generateArenaDecals(rng: Random): List<ArenaDecal> =
+        List(14) {
             ArenaDecal(
                 x = 0.04f + rng.nextFloat() * 0.92f,
                 y = 0.06f + rng.nextFloat() * 0.88f,
@@ -369,7 +460,6 @@ class GameSimulation(
                 variant = rng.nextInt(3)
             )
         }
-    }
 
     fun tileModifierAt(lane: Int, col: Int): TileModifierKind? =
         tileModifiers.firstOrNull { it.lane == lane && it.col == col }?.kind
@@ -399,14 +489,26 @@ class GameSimulation(
     fun sentryById(id: Int): PlacedSentry? =
         sentries.firstOrNull { it.id == id }
 
-    fun activeBoss(): EnemyUnit? =
-        enemies.firstOrNull { it.kind == EnemyKind.BOSS }
+    fun activeBosses(): List<EnemyUnit> =
+        enemies.filter { it.kind == EnemyKind.BOSS }
+
+    fun activeBoss(): EnemyUnit? = activeBosses().firstOrNull()
+
+    fun totalBossHp(): Pair<Float, Float> {
+        val list = activeBosses()
+        if (list.isEmpty()) return 0f to 1f
+        return list.sumOf { it.hp.toDouble() }.toFloat() to list.sumOf { it.maxHp.toDouble() }.toFloat().coerceAtLeast(1f)
+    }
+
+    fun itemCooldownRemaining(type: TacticalItemType): Float = itemCooldowns[type] ?: 0f
+
+    private fun roundUp10(raw: Int): Int = ((raw + 9) / 10) * 10
 
     fun sentryUpgradeCost(sentry: PlacedSentry): Int? {
         val discount = (1f - wardKeystoneRank * 0.10f).coerceAtLeast(0.65f)
         return when (sentry.level) {
-            1 -> ((sentry.type.essenceCost * 0.75f * discount).toInt()).coerceAtLeast(22)
-            2 -> ((sentry.type.essenceCost * 1.15f * discount).toInt()).coerceAtLeast(34)
+            1 -> roundUp10((sentry.type.essenceCost * 0.80f * discount).toInt()).coerceAtLeast(30)
+            2 -> roundUp10((sentry.type.essenceCost * 1.25f * discount).toInt()).coerceAtLeast(50)
             else -> null
         }
     }
@@ -414,16 +516,20 @@ class GameSimulation(
     fun sentrySellRefund(sentry: PlacedSentry): Int {
         val discount = (1f - wardKeystoneRank * 0.10f).coerceAtLeast(0.65f)
         var total = sentry.type.essenceCost
-        if (sentry.level >= 2) total += (sentry.type.essenceCost * 0.75f * discount).toInt().coerceAtLeast(22)
-        if (sentry.level >= 3) total += (sentry.type.essenceCost * 1.15f * discount).toInt().coerceAtLeast(34)
-        return (total * 0.6f).toInt()
+        if (sentry.level >= 2) total += roundUp10((sentry.type.essenceCost * 0.80f * discount).toInt()).coerceAtLeast(30)
+        if (sentry.level >= 3) total += roundUp10((sentry.type.essenceCost * 1.25f * discount).toInt()).coerceAtLeast(50)
+        return (((total * 0.6f).toInt() + 2) / 5) * 5
     }
 
     fun sentryUpgradePreview(sentry: PlacedSentry): String = when (sentry.type) {
         SentryType.HARVESTER -> if (sentry.level == 1) "+40% эссенции • быстрее сбор" else "+40% эссенции • макс. прочность"
         SentryType.FROST_OBELISK -> if (sentry.level == 1) "+38% урон • быстрее выстрел" else "Двойной залп холода • +38% урон"
+        SentryType.BASTION_WALL -> if (sentry.level == 1) "+42% брони • шипы x1.4" else "Полное лечение • шипы x1.8"
         SentryType.EMBER_BALLISTA -> if (sentry.level == 1) "+38% урон • выше темп" else "Парный огненный залп • +38% урон"
+        SentryType.LIGHTNING_SPIRE -> if (sentry.level == 1) "+38% урон • 4 цели" else "5 целей молнией • +38% урон"
         SentryType.VOID_MONOLITH -> if (sentry.level == 1) "+38% урон • шире волна" else "Замедление • бронебойный импульс"
+        SentryType.SUN_ALTAR -> if (sentry.level == 1) "Сильнее лечение башен" else "+45% ускорение соседей"
+        SentryType.ASH_MORTAR -> if (sentry.level == 1) "+38% урон • шире взрыв" else "Ускоренный обстрел • +38% урон"
     }
 
     fun upgradeSentry(sentryId: Int): Boolean {
@@ -448,6 +554,7 @@ class GameSimulation(
             )
         )
         addCallout("УР. ${sentry.level}!", sentry.x, sentry.y - 0.04f, colorType = 1)
+        emitSound(SoundEvent.UPGRADE_SENTRY)
         return true
     }
 
@@ -458,13 +565,99 @@ class GameSimulation(
         essence += refund
         addCallout("+$refund эссенции", existing.x, existing.y, colorType = 1)
         shockwaves.add(ShockwaveEffect(existing.x, existing.y, 0.07f, colorType = 1))
+        emitSound(SoundEvent.RECLAIM)
         return true
+    }
+
+    fun tryUseTacticalItem(type: TacticalItemType, lane: Int? = null, col: Int? = null): Boolean {
+        if (type.isPassive) return false
+        if ((itemCooldowns[type] ?: 0f) > 0f) return false
+        if (essence < type.essenceCost) {
+            addCallout("Мало эссенции!", playerX, playerY - 0.04f, colorType = 2)
+            return false
+        }
+        val wardMult = 1f + (wardTier - 1) * 0.14f + wardBlueprintRank * 0.12f + coreRank * 0.08f
+        return when (type) {
+            TacticalItemType.ASH_MINE -> {
+                if (lane == null || col == null) return false
+                if (traps.any { it.lane == lane && it.col == col }) return false
+                essence -= type.essenceCost
+                itemCooldowns[type] = type.cooldownSec
+                val tx = colCenterX(col)
+                val ty = laneCenterY(lane)
+                traps.add(PlacedTrap(nextEntityId++, lane, col, tx, ty, damage = 240f * wardMult))
+                addCallout("МИНА!", tx, ty - 0.03f, colorType = 0)
+                emitSound(SoundEvent.PLACE_SENTRY)
+                true
+            }
+            TacticalItemType.CHRONO_TRAP -> {
+                if (lane == null) return false
+                essence -= type.essenceCost
+                itemCooldowns[type] = type.cooldownSec
+                val ly = laneCenterY(lane)
+                shockwaves.add(ShockwaveEffect(0.50f, ly, 0.30f, colorType = 1))
+                for (enemy in enemies.toList()) {
+                    if (enemy.lane == lane || kotlin.math.abs(enemy.y - ly) <= 0.10f) {
+                        enemy.freezeTimer = max(enemy.freezeTimer, 2.4f)
+                        enemy.chillTimer = max(enemy.chillTimer, 4.5f)
+                    }
+                }
+                addCallout("ХРОНО-КАПКАН!", 0.48f, ly - 0.04f, colorType = 1)
+                emitSound(SoundEvent.CHRONO_ON)
+                true
+            }
+            TacticalItemType.METEOR_SCROLL -> {
+                if (lane == null || col == null) return false
+                essence -= type.essenceCost
+                itemCooldowns[type] = type.cooldownSec
+                val mx = colCenterX(col)
+                val my = laneCenterY(lane)
+                val dmg = 310f * wardMult
+                shockwaves.add(ShockwaveEffect(mx, my, 0.19f, colorType = 2))
+                shockwaves.add(ShockwaveEffect(mx, my, 0.12f, colorType = 0))
+                spawnSparks(mx, my, colorType = 2, count = 16)
+                screenShake = max(screenShake, 0.016f)
+                for (enemy in enemies.toList()) {
+                    if (hypot(enemy.x - mx, enemy.y - my) <= 0.19f) {
+                        enemy.chillTimer = max(enemy.chillTimer, 2.5f)
+                        damageEnemy(enemy, dmg, knockback = 0.015f, isCrit = true, bypassShield = true)
+                    }
+                }
+                addCallout("МЕТЕОР!", mx, my - 0.05f, colorType = 2)
+                emitSound(SoundEvent.EXPLOSION)
+                true
+            }
+            TacticalItemType.GATE_REPAIR_SEAL -> {
+                essence -= type.essenceCost
+                itemCooldowns[type] = type.cooldownSec
+                gateHp = (gateHp + 85f).coerceAtMost(gateMaxHp)
+                for (s in sentries) {
+                    s.hp = (s.hp + s.maxHp * 0.45f).coerceAtMost(s.maxHp)
+                }
+                shockwaves.add(ShockwaveEffect(GATE_LINE_X + 0.04f, 0.50f, 0.22f, colorType = 4))
+                addCallout("ПОЧИНКА +85", GATE_LINE_X + 0.12f, 0.42f, colorType = 3)
+                emitSound(SoundEvent.UPGRADE_SENTRY)
+                true
+            }
+            TacticalItemType.WAR_HORN -> {
+                essence -= type.essenceCost
+                itemCooldowns[type] = type.cooldownSec
+                warHornTimer = max(warHornTimer, 7f)
+                rapidFireTimer = max(rapidFireTimer, 5f)
+                shockwaves.add(ShockwaveEffect(playerX, playerY, 0.24f, colorType = 0))
+                addCallout("БОЕВОЙ ГОРН!", playerX, playerY - 0.05f, colorType = 0)
+                emitSound(SoundEvent.POWER_UP)
+                true
+            }
+            TacticalItemType.ESSENCE_VIAL -> false
+        }
     }
 
     fun toggleChrono(): Boolean {
         if (isWardenDead) return false
         if (chronoActive) {
             chronoActive = false
+            emitSound(SoundEvent.CHRONO_OFF)
             return false
         }
         if (chronoEnergy >= 22f) {
@@ -474,6 +667,7 @@ class GameSimulation(
                 emitChronoKeystonePulse()
             }
             addCallout("ХРОНО-СДВИГ!", playerX, playerY - 0.05f, colorType = 1)
+            emitSound(SoundEvent.CHRONO_ON)
             return true
         }
         return false
@@ -513,6 +707,7 @@ class GameSimulation(
             emitChronoKeystonePulse()
         }
         addCallout("РЫВОК!", playerX, playerY - 0.04f, colorType = 1)
+        emitSound(SoundEvent.DASH)
         return true
     }
 
@@ -536,19 +731,17 @@ class GameSimulation(
         shockwaves.add(ShockwaveEffect(playerX, playerY, radius + 0.04f, colorType = 0))
         shockwaves.add(ShockwaveEffect(playerX, playerY, radius * 0.72f, colorType = 3))
         addCallout("СВЕРХНОВА ДУШ!", playerX, playerY - 0.07f, colorType = 0)
+        emitSound(SoundEvent.NOVA)
 
-        val novaDmg = (78f + bladeTier * 14f) *
+        val novaDmg = (82f + bladeTier * 14f) *
             (1f + coreRank * 0.08f + bladeKeystoneRank * 0.15f) *
             (if (chronoActive) 1.35f else 1f) *
             (if (powerSurgeTimer > 0f) 1.75f else 1f)
-        val snapshot = enemies.toList()
-        for (enemy in snapshot) {
-            val d = hypot(enemy.x - playerX, enemy.y - playerY)
-            if (d <= radius) {
+        for (enemy in enemies.toList()) {
+            if (hypot(enemy.x - playerX, enemy.y - playerY) <= radius) {
                 damageEnemy(enemy, novaDmg, knockback = 0.024f, isCrit = true, bypassShield = true)
             }
         }
-        // Vaporize nearby enemy projectiles (Time Recoil defense!)
         projectiles.removeAll { p ->
             !p.fromPlayer && hypot(p.x - playerX, p.y - playerY) <= radius
         }
@@ -556,7 +749,7 @@ class GameSimulation(
     }
 
     fun tryCollectPowerUpAt(normX: Float, normY: Float): Boolean {
-        val hit = powerUpDrops.firstOrNull { hypot(it.x - normX, it.y - normY) <= 0.065f } ?: return false
+        val hit = powerUpDrops.firstOrNull { hypot(it.x - normX, it.y - normY) <= 0.07f } ?: return false
         applyPowerUp(hit)
         powerUpDrops.remove(hit)
         return true
@@ -574,12 +767,11 @@ class GameSimulation(
                 gateHp = (gateHp + 55f).coerceAtMost(gateMaxHp)
                 playerHp = (playerHp + 45f).coerceAtMost(playerMaxHp)
             }
-            PowerUpType.ESSENCE_BURST -> {
-                essence += 35
-            }
+            PowerUpType.ESSENCE_BURST -> essence += 30
         }
         shockwaves.add(ShockwaveEffect(drop.x, drop.y, 0.14f, colorType = 0))
         addCallout("${drop.type.titleRu.uppercase()}!", drop.x, drop.y - 0.04f, colorType = 0)
+        emitSound(SoundEvent.POWER_UP)
     }
 
     fun triggerPrimaryAttack() {
@@ -616,17 +808,16 @@ class GameSimulation(
                 isChrono = chronoActive || rapidFireTimer > 0f
             )
         )
+        emitSound(SoundEvent.SLASH)
 
         var hitAnyMelee = false
-        val enemyCopy = enemies.toList()
-        for (enemy in enemyCopy) {
+        for (enemy in enemies.toList()) {
             val dx = enemy.x - playerX
             val dy = enemy.y - playerY
             val dist = hypot(dx, dy)
             if (dist <= slashRadius + enemy.kind.radiusNorm) {
                 val enemyAngle = atan2(dy, dx)
-                val diff = absAngleDiff(angle, enemyAngle)
-                if (diff <= 1.45f || dist < 0.055f) {
+                if (absAngleDiff(angle, enemyAngle) <= 1.45f || dist < 0.055f) {
                     val rolledCrit = critChance > 0f && Random.nextFloat() < critChance
                     val finalDmg = if (rolledCrit) meleeDamage * 1.75f else meleeDamage
                     val wasAlive = enemy.hp > 0f
@@ -645,7 +836,6 @@ class GameSimulation(
             }
         }
 
-        // Fire spectral bolt along aim angle so ranged combat feels crisp too!
         val boltCrit = critChance > 0f && Random.nextFloat() < critChance
         val boltDmg = (20f + (bladeTier - 1) * 5f) *
             treeDmgMult *
@@ -666,6 +856,7 @@ class GameSimulation(
                 colorType = if (rapidFireTimer > 0f) 2 else if (chronoActive) 1 else 0
             )
         )
+        emitSound(SoundEvent.BOLT)
 
         if (hitAnyMelee) {
             screenShake = max(screenShake, 0.006f)
@@ -708,6 +899,7 @@ class GameSimulation(
         sentriesBuilt += 1
         shockwaves.add(ShockwaveEffect(sx, sy, 0.085f, colorType = if (type == SentryType.VOID_MONOLITH) 3 else 0))
         addCallout(type.shortTitleRu, sx, sy - 0.035f, colorType = 0)
+        emitSound(SoundEvent.PLACE_SENTRY)
         return true
     }
 
@@ -725,10 +917,31 @@ class GameSimulation(
     private fun stepSingleFrame(dt: Float) {
         elapsedSec += dt
 
-        // Chrono drain / recharge & Power-Up Buff timers
         if (rapidFireTimer > 0f) rapidFireTimer = (rapidFireTimer - dt).coerceAtLeast(0f)
         if (powerSurgeTimer > 0f) powerSurgeTimer = (powerSurgeTimer - dt).coerceAtLeast(0f)
         if (chronoSurgeTimer > 0f) chronoSurgeTimer = (chronoSurgeTimer - dt).coerceAtLeast(0f)
+        if (warHornTimer > 0f) warHornTimer = (warHornTimer - dt).coerceAtLeast(0f)
+
+        itemCooldowns.keys.toList().forEach { k ->
+            val rem = (itemCooldowns[k] ?: 0f) - dt
+            if (rem <= 0f) itemCooldowns.remove(k) else itemCooldowns[k] = rem
+        }
+
+        // Story Stage 1 (PvZ Day 1 style before Harvester is unlocked): periodic sky essence orb drop
+        if (!hasHarvesterInDeck) {
+            passiveSkyEssenceTimer -= dt
+            if (passiveSkyEssenceTimer <= 0f) {
+                passiveSkyEssenceTimer = 4.6f
+                orbs.add(
+                    EssenceOrb(
+                        id = nextEntityId++,
+                        x = GRID_LEFT + 0.08f + Random.nextFloat() * 0.44f,
+                        y = 0.16f + Random.nextFloat() * 0.68f,
+                        amount = 15
+                    )
+                )
+            }
+        }
 
         val drainRate = (when {
             aspect == CombatAspect.CHRONO -> 13.5f - (chronoTier - 1) * 0.55f
@@ -739,6 +952,7 @@ class GameSimulation(
             chronoEnergy = (chronoEnergy - drainRate * dt).coerceAtLeast(0f)
             if (chronoEnergy <= 0.1f) {
                 chronoActive = false
+                emitSound(SoundEvent.CHRONO_OFF)
             }
         } else {
             val baseRegen = (4.2f + (chronoTier - 1) * 0.6f) * (1f + chronoPoolRank * 0.12f)
@@ -746,7 +960,6 @@ class GameSimulation(
             chronoEnergy = (chronoEnergy + regen * dt).coerceAtMost(chronoMaxEnergy)
         }
 
-        // Bastion Keystone passive regeneration for Gate and live Warden
         if (vitKeystoneRank > 0) {
             val regenHp = vitKeystoneRank * 1.5f * dt
             gateHp = (gateHp + regenHp).coerceAtMost(gateMaxHp)
@@ -768,7 +981,6 @@ class GameSimulation(
             if (comboTimer <= 0f) comboCount = 0
         }
 
-        // Player cooldowns, respawn countdown, & movement
         dashCooldown = (dashCooldown - dt).coerceAtLeast(0f)
         attackCooldown = (attackCooldown - playerDt).coerceAtLeast(0f)
 
@@ -802,7 +1014,6 @@ class GameSimulation(
                 }
             }
 
-            // Auto-attack when enemy is on the field and autoFire is on
             if (autoFireEnabled && enemies.isNotEmpty() && attackCooldown <= 0f && dashActiveTimer <= 0f) {
                 val nearest = findNearestEnemy(playerX, playerY)
                 if (nearest != null && hypot(nearest.x - playerX, nearest.y - playerY) < 0.65f) {
@@ -832,6 +1043,7 @@ class GameSimulation(
                         essence += orb.amount
                         addCallout("+${orb.amount}", orb.x, orb.y, colorType = 1)
                     }
+                    emitSound(SoundEvent.ORB)
                     orbIter.remove()
                     continue
                 }
@@ -842,8 +1054,8 @@ class GameSimulation(
         }
 
         // Magnetize & collect Power-Up drops
-        val dropMagnetR = 0.24f * (1f + wardMagnetRank * 0.20f)
-        val dropPickupR = 0.068f * (1f + wardMagnetRank * 0.14f)
+        val dropMagnetR = 0.28f * (1f + wardMagnetRank * 0.20f) * vialRadiusBonus
+        val dropPickupR = 0.072f * (1f + wardMagnetRank * 0.14f) * vialRadiusBonus
         val dropIter = powerUpDrops.iterator()
         while (dropIter.hasNext()) {
             val drop = dropIter.next()
@@ -852,7 +1064,7 @@ class GameSimulation(
             if (!isWardenDead) {
                 val dist = hypot(playerX - drop.x, playerY - drop.y)
                 if (dist < dropMagnetR) {
-                    val pull = 0.62f * dt
+                    val pull = 0.68f * dt
                     val angle = atan2(playerY - drop.y, playerX - drop.x)
                     drop.x += cos(angle) * pull
                     drop.y += sin(angle) * pull
@@ -868,11 +1080,58 @@ class GameSimulation(
             }
         }
 
-        // Update Sentries (with level scaling, Skill Tree, tile modifiers, and Power Surge!)
+        // Update Placed Ash Mines
+        val trapIter = traps.iterator()
+        while (trapIter.hasNext()) {
+            val trap = trapIter.next()
+            if (trap.armTimer > 0f) {
+                trap.armTimer -= dt
+                continue
+            }
+            val triggerEnemy = enemies.firstOrNull { hypot(it.x - trap.x, it.y - trap.y) <= 0.07f }
+            if (triggerEnemy != null) {
+                shockwaves.add(ShockwaveEffect(trap.x, trap.y, 0.15f, colorType = 2))
+                spawnSparks(trap.x, trap.y, colorType = 2, count = 14)
+                screenShake = max(screenShake, 0.012f)
+                addCallout("БАБАХ!", trap.x, trap.y - 0.03f, colorType = 2)
+                emitSound(SoundEvent.EXPLOSION)
+                for (e in enemies.toList()) {
+                    if (hypot(e.x - trap.x, e.y - trap.y) <= 0.15f) {
+                        damageEnemy(e, trap.damage, knockback = 0.014f, isCrit = true, bypassShield = true)
+                    }
+                }
+                trapIter.remove()
+            }
+        }
+
+        // Update Boss Meteor Strikes
+        val meteorIter = meteorStrikes.iterator()
+        while (meteorIter.hasNext()) {
+            val m = meteorIter.next()
+            m.timer -= worldDt
+            if (m.timer <= 0f) {
+                shockwaves.add(ShockwaveEffect(m.x, m.y, m.radius, colorType = 2))
+                spawnSparks(m.x, m.y, colorType = 2, count = 12)
+                screenShake = max(screenShake, 0.015f)
+                emitSound(SoundEvent.EXPLOSION)
+                for (s in sentries) {
+                    if (hypot(s.x - m.x, s.y - m.y) <= m.radius) {
+                        s.hp -= m.damage
+                    }
+                }
+                if (!isWardenDead && dashActiveTimer <= 0f && hypot(playerX - m.x, playerY - m.y) <= m.radius) {
+                    damagePlayer(m.damage * 0.6f)
+                }
+                meteorIter.remove()
+            }
+        }
+
+        // Update Sentries
         val wardMult = (1f + (wardTier - 1) * 0.15f + wardBlueprintRank * 0.12f + coreRank * 0.08f) *
             (if (aspect == CombatAspect.OBELISK) 1.25f else 1f) *
             (if (powerSurgeTimer > 0f) 1.75f else 1f)
         val keystoneRateBonus = 1f + wardKeystoneRank * 0.12f
+        val hornMult = if (warHornTimer > 0f) 1.55f else 1f
         val sentryIter = sentries.iterator()
         while (sentryIter.hasNext()) {
             val s = sentryIter.next()
@@ -881,18 +1140,27 @@ class GameSimulation(
                 sentryIter.remove()
                 continue
             }
+            if (s.freezeTimer > 0f) {
+                s.freezeTimer = (s.freezeTimer - dt).coerceAtLeast(0f)
+                continue
+            }
+            if (s.sunBuffTimer > 0f) {
+                s.sunBuffTimer = (s.sunBuffTimer - dt).coerceAtLeast(0f)
+            }
             val tileMod = tileModifierAt(s.lane, s.col)
             val tileDmgMult = if (tileMod == TileModifierKind.POWER_RUNE) 1.22f else 1f
             val tileRateMult = if (tileMod == TileModifierKind.HASTE_CONDUIT) 1.25f else 1f
+            val sunMult = if (s.sunBuffTimer > 0f) 1.32f else 1f
             val levelDmgMult = (1f + (s.level - 1) * 0.38f) * tileDmgMult
-            val levelRateMult = (1f + (s.level - 1) * 0.22f) * tileRateMult * keystoneRateBonus
+            val levelRateMult = (1f + (s.level - 1) * 0.22f) * tileRateMult * keystoneRateBonus * hornMult * sunMult
+
             s.pulseAnim = (s.pulseAnim + dt * (2.5f + (s.level - 1) * 0.6f)) % (2f * PI.toFloat())
             s.cooldown -= dt * (if (chronoActive) 1.15f else 1f)
             if (s.cooldown <= 0f) {
                 when (s.type) {
                     SentryType.HARVESTER -> {
                         val harvestRateMult = levelRateMult * (1f + wardHarvesterRank * 0.08f)
-                        s.cooldown = 5.8f / harvestRateMult
+                        s.cooldown = 5.6f / harvestRateMult
                         val orbYield = (20 * (1f + (wardTier - 1) * 0.08f + wardHarvesterRank * 0.16f) * (1f + (s.level - 1) * 0.40f)).toInt()
                         orbs.add(
                             EssenceOrb(
@@ -916,7 +1184,7 @@ class GameSimulation(
                                         fromPlayer = true,
                                         x = s.x + 0.02f,
                                         y = s.y,
-                                        vx = 0.50f,
+                                        vx = 0.52f,
                                         vy = vyOff,
                                         damage = 19f * wardMult * levelDmgMult,
                                         chills = true,
@@ -924,9 +1192,14 @@ class GameSimulation(
                                     )
                                 )
                             }
+                            emitSound(SoundEvent.SENTRY_FROST)
                         } else {
                             s.cooldown = 0.25f
                         }
+                    }
+                    SentryType.BASTION_WALL -> {
+                        // Passive sturdy wall; reflects melee spikes when upgraded or attacked
+                        s.cooldown = 1.4f
                     }
                     SentryType.EMBER_BALLISTA -> {
                         val hasTarget = enemies.any { it.lane == s.lane && it.x > s.x - 0.05f }
@@ -948,6 +1221,33 @@ class GameSimulation(
                                     )
                                 )
                             }
+                            emitSound(SoundEvent.SENTRY_BALLISTA)
+                        } else {
+                            s.cooldown = 0.25f
+                        }
+                    }
+                    SentryType.LIGHTNING_SPIRE -> {
+                        val maxTargets = 2 + s.level
+                        val chainTargets = enemies
+                            .filter { hypot(it.x - s.x, it.y - s.y) <= 0.44f }
+                            .sortedBy { hypot(it.x - s.x, it.y - s.y) }
+                            .take(maxTargets)
+                        if (chainTargets.isNotEmpty()) {
+                            s.cooldown = 1.45f / levelRateMult
+                            val pts = mutableListOf(s.x to s.y)
+                            chainTargets.forEachIndexed { idx, enemy ->
+                                pts.add(enemy.x to enemy.y)
+                                val falloff = (1f - idx * 0.14f).coerceAtLeast(0.55f)
+                                damageEnemy(
+                                    enemy,
+                                    28f * wardMult * levelDmgMult * falloff,
+                                    knockback = 0.004f,
+                                    isCrit = false,
+                                    bypassShield = true
+                                )
+                            }
+                            lightningBolts.add(LightningBoltEffect(pts))
+                            emitSound(SoundEvent.SENTRY_LIGHTNING)
                         } else {
                             s.cooldown = 0.25f
                         }
@@ -959,9 +1259,7 @@ class GameSimulation(
                             s.cooldown = 1.85f / levelRateMult
                             shockwaves.add(ShockwaveEffect(s.x, s.y, pulseRadius, colorType = 3))
                             for (e in nearby) {
-                                if (s.level >= 3) {
-                                    e.chillTimer = max(e.chillTimer, 1.8f)
-                                }
+                                if (s.level >= 3) e.chillTimer = max(e.chillTimer, 1.8f)
                                 damageEnemy(
                                     e,
                                     38f * wardMult * levelDmgMult,
@@ -970,11 +1268,68 @@ class GameSimulation(
                                     bypassShield = s.level >= 3
                                 )
                             }
+                            emitSound(SoundEvent.SENTRY_VOID)
                         } else {
                             s.cooldown = 0.3f
                         }
                     }
+                    SentryType.SUN_ALTAR -> {
+                        s.cooldown = 1.75f
+                        val healAmt = (6f + s.level * 4f) * (1f + wardBlueprintRank * 0.10f)
+                        shockwaves.add(ShockwaveEffect(s.x, s.y, 0.23f, colorType = 4))
+                        for (other in sentries) {
+                            if (hypot(other.x - s.x, other.y - s.y) <= 0.23f) {
+                                other.sunBuffTimer = max(other.sunBuffTimer, 2.2f + s.level * 0.4f)
+                                if (other.hp < other.maxHp) {
+                                    other.hp = (other.hp + healAmt).coerceAtMost(other.maxHp)
+                                }
+                            }
+                        }
+                    }
+                    SentryType.ASH_MORTAR -> {
+                        val target = enemies.maxByOrNull { it.x } // Focus front/dense line or lead enemy
+                        if (target != null) {
+                            s.cooldown = 2.45f / levelRateMult
+                            val splashR = 0.14f + (s.level - 1) * 0.025f
+                            mortarShells.add(
+                                MortarShell(
+                                    id = nextEntityId++,
+                                    startX = s.x,
+                                    startY = s.y,
+                                    targetX = target.x,
+                                    targetY = target.y,
+                                    damage = 54f * wardMult * levelDmgMult,
+                                    splashRadius = splashR
+                                )
+                            )
+                            emitSound(SoundEvent.SENTRY_MORTAR)
+                        } else {
+                            s.cooldown = 0.35f
+                        }
+                    }
                 }
+            }
+        }
+
+        // Update Mortar Shells
+        val shellIter = mortarShells.iterator()
+        while (shellIter.hasNext()) {
+            val sh = shellIter.next()
+            sh.progress += dt / sh.duration
+            val t = sh.progress.coerceIn(0f, 1f)
+            sh.x = sh.startX + (sh.targetX - sh.startX) * t
+            val arcLift = sin(t * PI.toFloat()) * 0.14f
+            sh.y = sh.startY + (sh.targetY - sh.startY) * t - arcLift
+            if (sh.progress >= 1f) {
+                shockwaves.add(ShockwaveEffect(sh.targetX, sh.targetY, sh.splashRadius, colorType = 0))
+                spawnSparks(sh.targetX, sh.targetY, colorType = 0, count = 10)
+                emitSound(SoundEvent.EXPLOSION)
+                for (enemy in enemies.toList()) {
+                    if (hypot(enemy.x - sh.targetX, enemy.y - sh.targetY) <= sh.splashRadius) {
+                        damageEnemy(enemy, sh.damage, knockback = 0.008f, isCrit = true)
+                    }
+                }
+                shellIter.remove()
             }
         }
 
@@ -997,6 +1352,10 @@ class GameSimulation(
                     if (enemy.id in p.hitIds) continue
                     if (hypot(enemy.x - p.x, enemy.y - p.y) <= enemy.kind.radiusNorm + 0.015f) {
                         p.hitIds.add(enemy.id)
+                        if (enemy.variant == EnemyVariant.SPECTRAL && Random.nextFloat() < 0.22f) {
+                            addCallout("УКЛОН", enemy.x, enemy.y - 0.03f, colorType = 1)
+                            continue
+                        }
                         if (p.chills) enemy.chillTimer = max(enemy.chillTimer, 2.6f)
                         damageEnemy(enemy, p.damage, knockback = 0.004f, isCrit = chronoActive)
                         if (!p.piercing) {
@@ -1008,7 +1367,6 @@ class GameSimulation(
                 }
                 if (removed) continue
             } else {
-                // Enemy projectile vs Warden (dash gives invulnerability frames!)
                 if (!isWardenDead && dashActiveTimer <= 0f && hypot(playerX - p.x, playerY - p.y) <= 0.032f) {
                     damagePlayer(p.damage)
                     if (p.colorType == 4) {
@@ -1017,15 +1375,16 @@ class GameSimulation(
                     projIter.remove()
                     continue
                 }
-                // Enemy projectile vs Sentries
-                val hitSentry = sentries.firstOrNull { hypot(it.x - p.x, it.y - p.y) <= 0.034f }
+                val hitSentry = sentries.firstOrNull { hypot(it.x - p.x, it.y - p.y) <= 0.036f }
                 if (hitSentry != null) {
                     hitSentry.hp -= p.damage * 0.7f
+                    if (p.slowsSentry) {
+                        hitSentry.cooldown += 1.4f
+                    }
                     spawnSparks(p.x, p.y, 2, 4)
                     projIter.remove()
                     continue
                 }
-                // Enemy projectile vs Gate
                 if (p.x <= GATE_LINE_X) {
                     damageGate(p.damage * 0.65f)
                     projIter.remove()
@@ -1034,26 +1393,31 @@ class GameSimulation(
             }
         }
 
-        // Spawn wave enemies (higher waves spawn more enemies AND spawn faster!)
+        // Spawn wave enemies (harder mid & late game pacing!)
         if (waveEnemiesRemainingToSpawn > 0) {
             spawnTimer -= worldDt
             if (spawnTimer <= 0f) {
                 spawnWaveEnemy()
                 waveEnemiesRemainingToSpawn--
-                val baseInterval = (1.65f - (currentWave - 1) * 0.11f).coerceAtLeast(0.32f)
-                val jitter = (0.42f - currentWave * 0.02f).coerceAtLeast(0.10f)
+                val baseInterval = (1.58f - (currentWave - 1) * 0.12f).coerceAtLeast(0.28f)
+                val jitter = (0.38f - currentWave * 0.02f).coerceAtLeast(0.08f)
                 spawnTimer = baseInterval + Random.nextFloat() * jitter
             }
-        } else if (enemies.isEmpty()) {
+        } else if (enemies.isEmpty() || (currentWave >= sector.wavesCount && bossSpawnedThisRun && activeBosses().isEmpty() && bossKilled)) {
             if (currentWave >= sector.wavesCount) {
+                // Ensure any trailing minions burst when final wave / boss is beaten
+                for (stray in enemies.toList()) {
+                    spawnSparks(stray.x, stray.y, colorType = 0, count = 6)
+                }
+                enemies.clear()
                 finishRun(victory = true)
                 return
             } else {
                 if (betweenWaveTimer <= 0f) {
-                    betweenWaveTimer = 2.6f
+                    betweenWaveTimer = 2.5f
                     val waveClearBonus = when {
                         sector.difficultyMultiplier <= 1.05f -> 18
-                        sector.difficultyMultiplier <= 1.40f -> 22
+                        sector.difficultyMultiplier <= 1.45f -> 22
                         else -> 26
                     }
                     essence += waveClearBonus
@@ -1072,14 +1436,19 @@ class GameSimulation(
         for (enemy in enemies.toList()) {
             if (enemy.hp <= 0f) continue
             if (enemy.hitFlash > 0f) enemy.hitFlash = (enemy.hitFlash - dt).coerceAtLeast(0f)
+            if (enemy.freezeTimer > 0f) {
+                enemy.freezeTimer = (enemy.freezeTimer - worldDt).coerceAtLeast(0f)
+                continue
+            }
             if (enemy.chillTimer > 0f) enemy.chillTimer = (enemy.chillTimer - worldDt).coerceAtLeast(0f)
             val chillMult = if (enemy.chillTimer > 0f) 0.52f else 1f
             val standingCell = gridCellAt(enemy.x, enemy.y)
             val onCursedStone = standingCell != null && tileModifierAt(standingCell.first, standingCell.second) == TileModifierKind.CURSED_STONE
             val tileSpeedMult = if (onCursedStone) 1.15f else 1f
-            // Chrono-Phantom partially resists Chrono-Shift slow; enraged enemies move 50% faster during respawn!
+            val berserkMult = if (enemy.kind == EnemyKind.BERSERKER && enemy.hp < enemy.maxHp * 0.5f) 1.55f else 1f
+            val moveSpeedMult = enemy.variant.speedMult * berserkMult
             val enemyDt = (if (enemy.kind == EnemyKind.CHRONO_PHANTOM && chronoActive) dt * 0.55f else worldDt) * tileSpeedMult * enrageMult
-            enemy.attackCooldown = (enemy.attackCooldown - enemyDt).coerceAtLeast(0f)
+            enemy.attackCooldown = (enemy.attackCooldown - enemyDt * berserkMult).coerceAtLeast(0f)
 
             val distToPlayer = if (isWardenDead) Float.MAX_VALUE else hypot(playerX - enemy.x, playerY - enemy.y)
             val blockingSentry = sentries.firstOrNull {
@@ -1087,82 +1456,60 @@ class GameSimulation(
             }
 
             when (enemy.kind) {
-                EnemyKind.MARKSMAN, EnemyKind.BOSS -> {
-                    val desiredStopX = if (enemy.kind == EnemyKind.BOSS) 0.72f else 0.56f
+                EnemyKind.BOSS -> updateBossBehavior(enemy, chillMult, enemyDt, blockingSentry, enrageMult)
+                EnemyKind.MARKSMAN, EnemyKind.FROST_WEAVER -> {
+                    val desiredStopX = if (enemy.kind == EnemyKind.FROST_WEAVER) 0.62f else 0.56f
                     if (enemy.x > desiredStopX && blockingSentry == null) {
-                        enemy.x -= enemy.kind.speed * chillMult * enemyDt
+                        enemy.x -= enemy.kind.speed * moveSpeedMult * chillMult * enemyDt
                     } else {
-                        if (enemy.attackCooldown <= 0.65f) {
-                            enemy.aimTelegraph = 1f
-                        }
+                        if (enemy.attackCooldown <= 0.65f) enemy.aimTelegraph = 1f
                         if (enemy.attackCooldown <= 0f) {
                             enemy.aimTelegraph = 0f
-                            enemy.attackCooldown = if (enemy.kind == EnemyKind.BOSS) 1.48f else 2.25f
+                            enemy.attackCooldown = if (enemy.kind == EnemyKind.FROST_WEAVER) 2.15f else 2.25f
                             val aimY = if (isWardenDead) laneCenterY(enemy.lane) else playerY
                             val aimX = if (isWardenDead) GATE_LINE_X else playerX
                             val aimAngle = atan2(aimY - enemy.y, aimX - enemy.x)
-                            val shots = when {
-                                enemy.kind != EnemyKind.BOSS -> listOf(0f)
-                                sector.difficultyMultiplier >= 1.7f -> listOf(-0.34f, -0.17f, 0f, 0.17f, 0.34f)
-                                else -> listOf(-0.22f, 0f, 0.22f)
-                            }
-                            for (offset in shots) {
-                                val a = aimAngle + offset
-                                projectiles.add(
-                                    Projectile(
-                                        id = nextEntityId++,
-                                        fromPlayer = false,
-                                        x = enemy.x - 0.02f,
-                                        y = enemy.y,
-                                        vx = cos(a) * 0.34f * enrageMult,
-                                        vy = sin(a) * 0.34f * enrageMult,
-                                        damage = enemy.kind.damage * (if (enemy.kind == EnemyKind.BOSS) 0.9f else 1f) * enrageMult,
-                                        colorType = 3
-                                    )
+                            projectiles.add(
+                                Projectile(
+                                    id = nextEntityId++,
+                                    fromPlayer = false,
+                                    x = enemy.x - 0.02f,
+                                    y = enemy.y,
+                                    vx = cos(aimAngle) * 0.34f * enrageMult,
+                                    vy = sin(aimAngle) * 0.34f * enrageMult,
+                                    damage = enemy.kind.damage * enrageMult,
+                                    slowsSentry = enemy.kind == EnemyKind.FROST_WEAVER,
+                                    colorType = if (enemy.kind == EnemyKind.FROST_WEAVER) 5 else 3
                                 )
-                            }
+                            )
                         }
-
-                        if (enemy.kind == EnemyKind.BOSS) {
-                            enemy.specialCooldown -= enemyDt
-                            if (enemy.specialCooldown <= 0f) {
-                                enemy.specialCooldown = 5.4f
-                                shockwaves.add(ShockwaveEffect(enemy.x, enemy.y, 0.17f, colorType = 2))
-                                if (sector.difficultyMultiplier >= 1.3f && enemies.size < 24) {
-                                    val guardLane = Random.nextInt(ARENA_LANES)
-                                    val guardKind = if (sector.difficultyMultiplier >= 2.1f) EnemyKind.STALKER else EnemyKind.WRAITH
-                                    val guardHp = guardKind.baseHp * sector.difficultyMultiplier * 0.85f * enrageMult
-                                    enemies.add(
-                                        EnemyUnit(
-                                            id = nextEntityId++,
-                                            kind = guardKind,
-                                            lane = guardLane,
-                                            x = (enemy.x - 0.04f).coerceAtMost(0.95f),
-                                            y = laneCenterY(guardLane),
-                                            hp = guardHp,
-                                            maxHp = guardHp,
-                                            isSummon = true,
-                                            enrageApplied = isWardenDead
-                                        )
-                                    )
-                                }
-                                if (sector.difficultyMultiplier >= 1.7f) {
-                                    val nextBossLane = Random.nextInt(ARENA_LANES)
-                                    enemy.y = laneCenterY(nextBossLane)
+                    }
+                }
+                EnemyKind.HEALER_ACOLYTE -> {
+                    val stopX = 0.72f
+                    if (enemy.x > stopX && blockingSentry == null) {
+                        enemy.x -= enemy.kind.speed * moveSpeedMult * chillMult * enemyDt
+                    } else {
+                        enemy.specialCooldown -= enemyDt
+                        if (enemy.specialCooldown <= 0f) {
+                            enemy.specialCooldown = 3.2f
+                            shockwaves.add(ShockwaveEffect(enemy.x, enemy.y, 0.22f, colorType = 4))
+                            for (ally in enemies) {
+                                if (ally.id != enemy.id && hypot(ally.x - enemy.x, ally.y - enemy.y) <= 0.22f) {
+                                    ally.hp = (ally.hp + ally.maxHp * 0.14f + 16f).coerceAtMost(ally.maxHp)
                                 }
                             }
+                            addCallout("+ЛЕЧЕНИЕ", enemy.x, enemy.y - 0.03f, colorType = 3)
                         }
                     }
                 }
                 EnemyKind.NECROMANCER -> {
                     val stopX = 0.76f
                     if (enemy.x > stopX && blockingSentry == null) {
-                        enemy.x -= enemy.kind.speed * chillMult * enemyDt
+                        enemy.x -= enemy.kind.speed * moveSpeedMult * chillMult * enemyDt
                     } else {
                         enemy.specialCooldown -= enemyDt
-                        if (enemy.specialCooldown <= 0.75f) {
-                            enemy.aimTelegraph = 1f
-                        }
+                        if (enemy.specialCooldown <= 0.75f) enemy.aimTelegraph = 1f
                         if (enemy.specialCooldown <= 0f) {
                             enemy.aimTelegraph = 0f
                             enemy.specialCooldown = 4.6f
@@ -1171,7 +1518,7 @@ class GameSimulation(
                                 addCallout("ПРИЗЫВ!", enemy.x, enemy.y - 0.03f, colorType = 2)
                                 val summonLane = (enemy.lane + if (Random.nextBoolean()) 1 else -1)
                                     .coerceIn(0, ARENA_LANES - 1)
-                                val hpScale = sector.difficultyMultiplier * (1f + (currentWave - 1) * 0.10f)
+                                val hpScale = sector.difficultyMultiplier * (1f + (currentWave - 1) * 0.12f)
                                 val summonHp = EnemyKind.WRAITH.baseHp * 0.75f * hpScale * enrageMult
                                 enemies.add(
                                     EnemyUnit(
@@ -1217,10 +1564,9 @@ class GameSimulation(
                             shockwaves.add(ShockwaveEffect(enemy.x, enemy.y, 0.12f, colorType = 2))
                             spawnSparks(enemy.x, enemy.y, colorType = 2, count = 10)
                             enemies.remove(enemy)
+                            emitSound(SoundEvent.EXPLOSION)
                         }
-                        else -> {
-                            enemy.x -= enemy.kind.speed * chillMult * enemyDt
-                        }
+                        else -> enemy.x -= enemy.kind.speed * moveSpeedMult * chillMult * enemyDt
                     }
                 }
                 else -> {
@@ -1285,6 +1631,9 @@ class GameSimulation(
                                 enemy.attackCooldown = 0.95f
                                 if (dashActiveTimer <= 0f) {
                                     damagePlayer(enemy.kind.damage * enrageMult)
+                                    if (enemy.variant == EnemyVariant.VAMPIRIC) {
+                                        enemy.hp = (enemy.hp + 14f).coerceAtMost(enemy.maxHp)
+                                    }
                                 }
                             }
                         }
@@ -1293,6 +1642,13 @@ class GameSimulation(
                                 enemy.attackCooldown = 1.0f
                                 blockingSentry.hp -= enemy.kind.damage * enrageMult
                                 spawnSparks(blockingSentry.x, blockingSentry.y, 2, 4)
+                                if (enemy.variant == EnemyVariant.VAMPIRIC) {
+                                    enemy.hp = (enemy.hp + 12f).coerceAtMost(enemy.maxHp)
+                                }
+                                if (blockingSentry.type == SentryType.BASTION_WALL) {
+                                    val thornDmg = (16f + blockingSentry.level * 8f) * (1f + wardBlueprintRank * 0.12f)
+                                    damageEnemy(enemy, thornDmg, knockback = 0.005f, isCrit = false)
+                                }
                             }
                         }
                         enemy.x <= GATE_LINE_X + 0.015f -> {
@@ -1305,7 +1661,7 @@ class GameSimulation(
                             val laneY = laneCenterY(enemy.lane)
                             val targetY = if (!isWardenDead && distToPlayer < 0.18f && enemy.kind != EnemyKind.CHRONO_PHANTOM) playerY else laneY
                             val dy = targetY - enemy.y
-                            enemy.x -= enemy.kind.speed * chillMult * enemyDt
+                            enemy.x -= enemy.kind.speed * moveSpeedMult * chillMult * enemyDt
                             if (enemy.kind == EnemyKind.VOID_LEECH) {
                                 enemy.y = (enemy.y + sin(elapsedSec * 5f + enemy.id) * 0.085f * enemyDt)
                                     .coerceIn(GRID_TOP, GRID_BOTTOM)
@@ -1318,11 +1674,201 @@ class GameSimulation(
             }
         }
 
-        // Update visual effects
         updateVisualEffects(dt)
 
         if (gateHp <= 0f) {
             finishRun(victory = false)
+        }
+    }
+
+    private fun updateBossBehavior(
+        boss: EnemyUnit,
+        chillMult: Float,
+        enemyDt: Float,
+        blockingSentry: PlacedSentry?,
+        enrageMult: Float
+    ) {
+        val arch = boss.bossArchetype ?: sector.bossArchetype
+        val desiredStopX = when (boss.splitGeneration) {
+            2 -> GATE_LINE_X + 0.02f // Split generation 2 line phantoms rush each lane toward the Gate!
+            else -> 0.72f
+        }
+
+        if (boss.splitGeneration == 2) {
+            val distToPlayer = if (isWardenDead) Float.MAX_VALUE else hypot(playerX - boss.x, playerY - boss.y)
+            when {
+                !isWardenDead && distToPlayer <= boss.kind.radiusNorm + 0.03f -> {
+                    if (boss.attackCooldown <= 0f && dashActiveTimer <= 0f) {
+                        boss.attackCooldown = 0.9f
+                        damagePlayer(20f * enrageMult)
+                    }
+                }
+                blockingSentry != null -> {
+                    if (boss.attackCooldown <= 0f) {
+                        boss.attackCooldown = 0.9f
+                        blockingSentry.hp -= 24f * enrageMult
+                        spawnSparks(blockingSentry.x, blockingSentry.y, 2, 4)
+                    }
+                }
+                boss.x <= GATE_LINE_X + 0.02f -> {
+                    if (boss.attackCooldown <= 0f) {
+                        boss.attackCooldown = 1.0f
+                        damageGate(24f * enrageMult)
+                    }
+                }
+                else -> boss.x -= boss.kind.speed * 2.1f * chillMult * enemyDt
+            }
+            return
+        }
+
+        if (boss.x > desiredStopX && blockingSentry == null) {
+            boss.x -= boss.kind.speed * chillMult * enemyDt
+        } else {
+            if (boss.attackCooldown <= 0.6f) boss.aimTelegraph = 1f
+            if (boss.attackCooldown <= 0f) {
+                boss.aimTelegraph = 0f
+                boss.attackCooldown = when (arch) {
+                    BossArchetype.REAPER_OVERLORD -> 1.35f
+                    BossArchetype.GATE_ABSOLUTE -> 1.25f
+                    else -> 1.52f
+                }
+                val aimY = if (isWardenDead) laneCenterY(boss.lane) else playerY
+                val aimX = if (isWardenDead) GATE_LINE_X else playerX
+                val aimAngle = atan2(aimY - boss.y, aimX - boss.x)
+                val shots = when {
+                    boss.splitGeneration == 1 -> listOf(-0.14f, 0.14f)
+                    arch == BossArchetype.GATE_ABSOLUTE -> listOf(-0.34f, -0.17f, 0f, 0.17f, 0.34f)
+                    arch == BossArchetype.REAPER_OVERLORD -> listOf(-0.26f, 0f, 0.26f)
+                    else -> listOf(-0.20f, 0f, 0.20f)
+                }
+                for (offset in shots) {
+                    val a = aimAngle + offset
+                    projectiles.add(
+                        Projectile(
+                            id = nextEntityId++,
+                            fromPlayer = false,
+                            x = boss.x - 0.02f,
+                            y = boss.y,
+                            vx = cos(a) * 0.34f * enrageMult,
+                            vy = sin(a) * 0.34f * enrageMult,
+                            damage = boss.kind.damage * 0.85f * enrageMult,
+                            colorType = 3
+                        )
+                    )
+                }
+            }
+
+            boss.specialCooldown -= enemyDt
+            if (boss.specialCooldown <= 0f) {
+                when (arch) {
+                    BossArchetype.SPLITTER -> {
+                        boss.specialCooldown = 5.0f
+                        val nextLane = Random.nextInt(ARENA_LANES)
+                        boss.y = laneCenterY(nextLane)
+                        shockwaves.add(ShockwaveEffect(boss.x, boss.y, 0.14f, colorType = 3))
+                    }
+                    BossArchetype.CHRONO_ARCHITECT -> {
+                        boss.specialCooldown = 5.2f
+                        boss.y = laneCenterY(Random.nextInt(ARENA_LANES))
+                        sentries.randomOrNull()?.let { targetSentry ->
+                            targetSentry.freezeTimer = max(targetSentry.freezeTimer, 3.0f)
+                            shockwaves.add(ShockwaveEffect(targetSentry.x, targetSentry.y, 0.09f, colorType = 1))
+                            addCallout("ЗАМОРОЗКА!", targetSentry.x, targetSentry.y - 0.03f, colorType = 1)
+                        }
+                        if (enemies.size < 24) {
+                            val gl = Random.nextInt(ARENA_LANES)
+                            val hp = EnemyKind.CHRONO_PHANTOM.baseHp * sector.difficultyMultiplier * 0.7f * enrageMult
+                            enemies.add(
+                                EnemyUnit(
+                                    id = nextEntityId++,
+                                    kind = EnemyKind.CHRONO_PHANTOM,
+                                    lane = gl,
+                                    x = (boss.x - 0.04f).coerceAtMost(0.92f),
+                                    y = laneCenterY(gl),
+                                    hp = hp,
+                                    maxHp = hp,
+                                    isSummon = true,
+                                    enrageApplied = isWardenDead
+                                )
+                            )
+                        }
+                    }
+                    BossArchetype.REAPER_OVERLORD -> {
+                        boss.specialCooldown = 4.8f
+                        boss.y = laneCenterY(Random.nextInt(ARENA_LANES))
+                        if (enemies.size < 24) {
+                            val gl = Random.nextInt(ARENA_LANES)
+                            val kind = if (Random.nextBoolean()) EnemyKind.BERSERKER else EnemyKind.STALKER
+                            val hp = kind.baseHp * sector.difficultyMultiplier * 0.75f * enrageMult
+                            enemies.add(
+                                EnemyUnit(
+                                    id = nextEntityId++,
+                                    kind = kind,
+                                    lane = gl,
+                                    x = (boss.x - 0.04f).coerceAtMost(0.92f),
+                                    y = laneCenterY(gl),
+                                    hp = hp,
+                                    maxHp = hp,
+                                    isSummon = true,
+                                    enrageApplied = isWardenDead
+                                )
+                            )
+                        }
+                    }
+                    BossArchetype.ASH_EMPEROR -> {
+                        boss.specialCooldown = 4.5f
+                        val targetSentry = sentries.randomOrNull()
+                        val mx = targetSentry?.x ?: colCenterX(Random.nextInt(ARENA_COLS))
+                        val my = targetSentry?.y ?: laneCenterY(Random.nextInt(ARENA_LANES))
+                        meteorStrikes.add(BossMeteorStrike(nextEntityId++, x = mx, y = my))
+                        addCallout("МЕТЕОР!", mx, my - 0.04f, colorType = 2)
+                    }
+                    BossArchetype.GATE_ABSOLUTE -> {
+                        boss.specialCooldown = 4.6f
+                        boss.y = laneCenterY(Random.nextInt(ARENA_LANES))
+                        shockwaves.add(ShockwaveEffect(boss.x, boss.y, 0.18f, colorType = 3))
+                        val targetSentry = sentries.randomOrNull()
+                        if (targetSentry != null) {
+                            meteorStrikes.add(BossMeteorStrike(nextEntityId++, x = targetSentry.x, y = targetSentry.y, damage = 44f))
+                        }
+                    }
+                }
+            }
+
+            // Threshold abilities (Reaper Blood Nova at 66%/33%, Gate Absolute Clone at 50%)
+            val hpRatio = boss.hp / boss.maxHp.coerceAtLeast(1f)
+            if (arch == BossArchetype.REAPER_OVERLORD && boss.splitGeneration == 0) {
+                if ((boss.phaseThresholdTriggered == 0 && hpRatio <= 0.66f) ||
+                    (boss.phaseThresholdTriggered == 1 && hpRatio <= 0.33f)
+                ) {
+                    boss.phaseThresholdTriggered++
+                    shockwaves.add(ShockwaveEffect(boss.x, boss.y, 0.30f, colorType = 2))
+                    addCallout("КРОВАВАЯ ВОЛНА!", boss.x, boss.y - 0.05f, colorType = 2)
+                    emitSound(SoundEvent.BOSS_SPLIT)
+                    if (!isWardenDead && dashActiveTimer <= 0f) damagePlayer(18f * enrageMult)
+                }
+            } else if (arch == BossArchetype.GATE_ABSOLUTE && boss.splitGeneration == 0 && boss.phaseThresholdTriggered == 0 && hpRatio <= 0.50f) {
+                boss.phaseThresholdTriggered = 1
+                val cloneLane = (boss.lane + 2) % ARENA_LANES
+                val cloneHp = boss.maxHp * 0.40f
+                enemies.add(
+                    EnemyUnit(
+                        id = nextEntityId++,
+                        kind = EnemyKind.BOSS,
+                        lane = cloneLane,
+                        x = boss.x,
+                        y = laneCenterY(cloneLane),
+                        hp = cloneHp,
+                        maxHp = cloneHp,
+                        bossArchetype = arch,
+                        splitGeneration = 1,
+                        enrageApplied = isWardenDead
+                    )
+                )
+                shockwaves.add(ShockwaveEffect(boss.x, laneCenterY(cloneLane), 0.22f, colorType = 3))
+                addCallout("ТЕНЕВОЙ ДВОЙНИК!", boss.x, boss.y - 0.05f, colorType = 3)
+                emitSound(SoundEvent.BOSS_SPLIT)
+            }
         }
     }
 
@@ -1333,6 +1879,7 @@ class GameSimulation(
         spawnSparks(sapper.x, sapper.y, colorType = 2, count = 12)
         screenShake = max(screenShake, 0.013f)
         addCallout("ВЗРЫВ!", sapper.x, sapper.y - 0.03f, colorType = 2)
+        emitSound(SoundEvent.EXPLOSION)
         if (!isWardenDead && hitPlayer && dashActiveTimer <= 0f) {
             damagePlayer(sapper.kind.damage * 0.75f * enrageMult)
         }
@@ -1349,6 +1896,7 @@ class GameSimulation(
         slashes.removeAll { s -> s.life -= dt; s.life <= 0f }
         shockwaves.removeAll { sw -> sw.life -= dt; sw.life <= 0f }
         dashGhosts.removeAll { g -> g.life -= dt; g.life <= 0f }
+        lightningBolts.removeAll { l -> l.life -= dt; l.life <= 0f }
         callouts.removeAll { c -> c.life -= dt; c.y -= 0.028f * dt; c.life <= 0f }
         val sparkIter = sparks.iterator()
         while (sparkIter.hasNext()) {
@@ -1363,8 +1911,10 @@ class GameSimulation(
     private fun startWave(wave: Int) {
         currentWave = wave
         waveBannerTimer = 2.3f
-        waveEnemiesRemainingToSpawn = 8 + wave * 5 + (wave * wave) / 4 + (sector.difficultyMultiplier * 2).toInt()
+        val midLateBump = (wave - 3).coerceAtLeast(0) * 2
+        waveEnemiesRemainingToSpawn = 8 + wave * 5 + (wave * wave) / 4 + midLateBump + (sector.difficultyMultiplier * 2.2f).toInt()
         spawnTimer = 0.85f
+        if (wave > 1) emitSound(SoundEvent.WAVE_START)
     }
 
     private fun spawnWaveEnemy() {
@@ -1373,25 +1923,45 @@ class GameSimulation(
         val roll = Random.nextFloat()
         val kind = when {
             isFinalBossSpawn -> EnemyKind.BOSS
-            currentWave >= 8 && roll < 0.13f -> EnemyKind.VOID_LEECH
-            currentWave >= 7 && roll < 0.24f -> EnemyKind.ASH_COLOSSUS
-            currentWave >= 6 && roll < 0.36f -> EnemyKind.CHRONO_PHANTOM
-            currentWave >= 5 && roll < 0.48f -> EnemyKind.SHIELD_BEARER
-            currentWave >= 4 && roll < 0.59f -> EnemyKind.NECROMANCER
-            currentWave >= 4 && roll < 0.70f -> EnemyKind.STALKER
-            currentWave >= 3 && roll < 0.80f -> EnemyKind.SAPPER
-            currentWave >= 3 && roll < 0.90f -> EnemyKind.MARKSMAN
-            currentWave >= 2 && roll < 0.96f -> EnemyKind.BRUTE
+            currentWave >= 8 && roll < 0.10f -> EnemyKind.VOID_LEECH
+            currentWave >= 7 && roll < 0.19f -> EnemyKind.FROST_WEAVER
+            currentWave >= 7 && roll < 0.28f -> EnemyKind.ASH_COLOSSUS
+            currentWave >= 6 && roll < 0.37f -> EnemyKind.PLAGUE_CARRIER
+            currentWave >= 6 && roll < 0.46f -> EnemyKind.CHRONO_PHANTOM
+            currentWave >= 5 && roll < 0.54f -> EnemyKind.HEALER_ACOLYTE
+            currentWave >= 5 && roll < 0.62f -> EnemyKind.BERSERKER
+            currentWave >= 5 && roll < 0.70f -> EnemyKind.SHIELD_BEARER
+            currentWave >= 4 && roll < 0.78f -> EnemyKind.NECROMANCER
+            currentWave >= 4 && roll < 0.85f -> EnemyKind.STALKER
+            currentWave >= 3 && roll < 0.91f -> EnemyKind.SAPPER
+            currentWave >= 3 && roll < 0.95f -> EnemyKind.MARKSMAN
+            currentWave >= 2 && roll < 0.98f -> EnemyKind.BRUTE
+            currentWave >= 2 && roll < 0.99f -> EnemyKind.SCARAB
             else -> EnemyKind.WRAITH
         }
-        val hpScale = sector.difficultyMultiplier * (1f + (currentWave - 1) * 0.14f)
-        val bossMult = if (isFinalBossSpawn) (1f + (sector.wavesCount - 6) * 0.06f).coerceAtLeast(1f) else 1f
+
+        val variant = if (isFinalBossSpawn || currentWave < 2) {
+            EnemyVariant.NORMAL
+        } else {
+            val varChance = (0.14f + (currentWave - 2) * 0.045f).coerceAtMost(0.44f)
+            if (Random.nextFloat() < varChance) {
+                val pool = EnemyVariant.entries.filter { it != EnemyVariant.NORMAL }
+                pool[Random.nextInt(pool.size)]
+            } else {
+                EnemyVariant.NORMAL
+            }
+        }
+
+        val midLateScale = 1f + (currentWave - 1) * 0.16f + (currentWave - 3).coerceAtLeast(0) * 0.04f
+        val hpScale = sector.difficultyMultiplier * midLateScale
+        val bossMult = if (isFinalBossSpawn) (1f + (sector.wavesCount - 6).coerceAtLeast(0) * 0.06f) else 1f
         val enrageMult = if (isWardenDead) 1.5f else 1f
-        val maxHp = kind.baseHp * hpScale * bossMult * enrageMult
+        val maxHp = kind.baseHp * hpScale * bossMult * enrageMult * variant.hpMult
         val shield = when {
             kind == EnemyKind.SHIELD_BEARER -> maxHp * 0.50f
             kind == EnemyKind.ASH_COLOSSUS -> maxHp * 0.35f
-            kind == EnemyKind.BOSS && sector.difficultyMultiplier >= 1.7f -> maxHp * 0.30f
+            variant == EnemyVariant.ARMORED -> maxHp * 0.25f
+            kind == EnemyKind.BOSS && sector.difficultyMultiplier >= 1.6f -> maxHp * 0.28f
             else -> 0f
         }
         val spawnX = 0.96f + Random.nextFloat() * 0.04f
@@ -1400,6 +1970,7 @@ class GameSimulation(
             EnemyUnit(
                 id = nextEntityId++,
                 kind = kind,
+                variant = variant,
                 lane = lane,
                 x = spawnX,
                 y = spawnY,
@@ -1407,13 +1978,17 @@ class GameSimulation(
                 maxHp = maxHp,
                 shieldHp = shield,
                 maxShieldHp = shield,
-                enrageApplied = isWardenDead
+                enrageApplied = isWardenDead,
+                bossArchetype = if (isFinalBossSpawn) sector.bossArchetype else null,
+                splitGeneration = 0
             )
         )
         if (isFinalBossSpawn) {
+            bossSpawnedThisRun = true
             screenShake = max(screenShake, 0.016f)
             shockwaves.add(ShockwaveEffect(spawnX, spawnY, 0.24f, colorType = 2))
             addCallout("БОСС: ${sector.bossTitleRu.uppercase()}!", 0.56f, 0.32f, colorType = 2)
+            emitSound(SoundEvent.BOSS_SPAWN)
         }
     }
 
@@ -1424,6 +1999,7 @@ class GameSimulation(
         isCrit: Boolean,
         bypassShield: Boolean = false
     ) {
+        if (enemy.hp <= 0f) return
         var remainingDmg = amount
         if (enemy.shieldHp > 0f && !bypassShield) {
             val absorbed = min(enemy.shieldHp, remainingDmg * 0.78f)
@@ -1451,84 +2027,173 @@ class GameSimulation(
 
         val dmgText = if (isCrit) "${remainingDmg.toInt()}!" else "${remainingDmg.toInt()}"
         addCallout(dmgText, enemy.x, enemy.y - 0.025f, colorType = if (isCrit) 1 else 0)
+        emitSound(if (isCrit) SoundEvent.CRIT else SoundEvent.HIT)
 
         if (enemy.hp <= 0f) {
-            enemies.remove(enemy)
-            kills += 1
-            if (enemy.kind == EnemyKind.BOSS) {
-                bossKilled = true
-            }
-            if (chronoActive) chronoKills += 1
-            comboCount += 1
-            comboTimer = 3.2f
-            val comboMult = 1f + (comboCount.coerceAtMost(12) * 0.05f)
-            val chronoBonus = if (chronoActive) 1.5f else 1f
-            score += (enemy.kind.scoreValue * comboMult * chronoBonus).toInt()
-            chronoEnergy = (chronoEnergy + 9f).coerceAtMost(chronoMaxEnergy)
-            novaCharge = (novaCharge + 10f * (1f + chronoNovaRank * 0.18f)).coerceAtMost(novaMaxCharge)
-            shockwaves.add(ShockwaveEffect(enemy.x, enemy.y, 0.075f, colorType = if (chronoActive) 1 else 0))
+            handleEnemyDeath(enemy)
+        }
+    }
 
-            // Cursed Stone tile bonus essence on kill
-            val deathCell = gridCellAt(enemy.x, enemy.y)
-            if (deathCell != null && tileModifierAt(deathCell.first, deathCell.second) == TileModifierKind.CURSED_STONE) {
-                essence += 4
-                addCallout("+4 ПЛИТА", enemy.x, enemy.y - 0.05f, colorType = 0)
-            }
+    private fun handleEnemyDeath(enemy: EnemyUnit) {
+        enemies.remove(enemy)
+        kills += 1
+        if (chronoActive) chronoKills += 1
+        comboCount += 1
+        comboTimer = 3.2f
+        val comboMult = 1f + (comboCount.coerceAtMost(12) * 0.05f)
+        val chronoBonus = if (chronoActive) 1.5f else 1f
+        score += (enemy.kind.scoreValue * comboMult * chronoBonus).toInt()
+        chronoEnergy = (chronoEnergy + 9f).coerceAtMost(chronoMaxEnergy)
+        novaCharge = (novaCharge + 10f * (1f + chronoNovaRank * 0.18f)).coerceAtMost(novaMaxCharge)
+        shockwaves.add(ShockwaveEffect(enemy.x, enemy.y, 0.075f, colorType = if (chronoActive) 1 else 0))
+        emitSound(SoundEvent.KILL)
 
-            // Sapper killed at range triggers chain explosion on nearby enemies!
-            if (enemy.kind == EnemyKind.SAPPER) {
-                shockwaves.add(ShockwaveEffect(enemy.x, enemy.y, 0.12f, colorType = 2))
-                for (other in enemies.toList()) {
-                    if (hypot(other.x - enemy.x, other.y - enemy.y) <= 0.11f) {
-                        damageEnemy(other, 42f, knockback = 0.008f, isCrit = false, bypassShield = true)
-                    }
-                }
-            }
-
-            // Power-Up Orb Drops!
-            val greedDropBonus = 1f + vitGreedRank * 0.08f
-            val powerUpChance = (when (enemy.kind) {
-                EnemyKind.BOSS -> 1.0f
-                EnemyKind.ASH_COLOSSUS, EnemyKind.NECROMANCER, EnemyKind.SHIELD_BEARER, EnemyKind.CHRONO_PHANTOM, EnemyKind.VOID_LEECH -> 0.28f
-                else -> if (enemy.isSummon) 0.04f else 0.09f
-            } * greedDropBonus).coerceAtMost(1f)
-            if (powerUpDrops.size < 3 && Random.nextFloat() < powerUpChance) {
-                val chosenPowerUp = PowerUpType.entries[Random.nextInt(PowerUpType.entries.size)]
-                powerUpDrops.add(
-                    PowerUpDrop(
-                        id = nextEntityId++,
-                        type = chosenPowerUp,
-                        x = enemy.x.coerceIn(0.14f, 0.88f),
-                        y = enemy.y.coerceIn(0.10f, 0.88f)
-                    )
-                )
-            }
-
-            // Balanced essence drops by sector difficulty (much leaner on Easy, fair on Hard)
-            val dropHeal = playerHp < playerMaxHp * 0.72f && Random.nextFloat() < 0.20f
-            if (dropHeal) {
-                orbs.add(
-                    EssenceOrb(
-                        id = nextEntityId++,
-                        x = enemy.x,
-                        y = enemy.y,
-                        amount = 22,
-                        healsPlayer = true
-                    )
-                )
-            } else {
-                val (dropChance, orbValue) = essenceDropFor(enemy)
-                if (Random.nextFloat() < dropChance) {
-                    orbs.add(
-                        EssenceOrb(
+        // Boss Splitting & Multi-Phase Defeat Check
+        if (enemy.kind == EnemyKind.BOSS) {
+            val arch = enemy.bossArchetype ?: sector.bossArchetype
+            if (arch == BossArchetype.SPLITTER && enemy.splitGeneration == 0) {
+                // Split Phase 1 -> 2 Twin Echoes on lanes 1 & 3
+                val echoHp = (enemy.maxHp * 0.45f).coerceAtLeast(120f)
+                listOf(1, 3).forEach { echoLane ->
+                    enemies.add(
+                        EnemyUnit(
                             id = nextEntityId++,
-                            x = enemy.x,
-                            y = enemy.y,
-                            amount = orbValue,
-                            healsPlayer = false
+                            kind = EnemyKind.BOSS,
+                            lane = echoLane,
+                            x = (enemy.x + 0.02f).coerceIn(0.45f, 0.90f),
+                            y = laneCenterY(echoLane),
+                            hp = echoHp,
+                            maxHp = echoHp,
+                            bossArchetype = arch,
+                            splitGeneration = 1,
+                            enrageApplied = isWardenDead
                         )
                     )
                 }
+                shockwaves.add(ShockwaveEffect(enemy.x, enemy.y, 0.26f, colorType = 3))
+                addCallout("РАЗДЕЛЕНИЕ x2!", enemy.x, enemy.y - 0.05f, colorType = 3)
+                emitSound(SoundEvent.BOSS_SPLIT)
+                return
+            } else if (arch == BossArchetype.SPLITTER && enemy.splitGeneration == 1) {
+                // Split Phase 2 -> Total of 5 Line Phantoms covering ALL 5 lanes (0..4)!
+                val lanesToSpawn = if (!splitterFirstTwinDone) {
+                    splitterFirstTwinDone = true
+                    listOf(0, 1)
+                } else {
+                    listOf(2, 3, 4)
+                }
+                val phantomHp = (enemy.maxHp * 0.42f).coerceAtLeast(65f)
+                lanesToSpawn.forEach { phLane ->
+                    enemies.add(
+                        EnemyUnit(
+                            id = nextEntityId++,
+                            kind = EnemyKind.BOSS,
+                            lane = phLane,
+                            x = (enemy.x + 0.03f).coerceIn(0.45f, 0.90f),
+                            y = laneCenterY(phLane),
+                            hp = phantomHp,
+                            maxHp = phantomHp,
+                            bossArchetype = arch,
+                            splitGeneration = 2,
+                            enrageApplied = isWardenDead
+                        )
+                    )
+                }
+                shockwaves.add(ShockwaveEffect(enemy.x, enemy.y, 0.22f, colorType = 3))
+                addCallout("ФАНТОМЫ ПО ЛИНИЯМ!", enemy.x, enemy.y - 0.05f, colorType = 2)
+                emitSound(SoundEvent.BOSS_SPLIT)
+                return
+            }
+
+            if (activeBosses().isEmpty()) {
+                bossKilled = true
+                if (currentWave >= sector.wavesCount && waveEnemiesRemainingToSpawn <= 0) {
+                    for (stray in enemies.toList()) {
+                        spawnSparks(stray.x, stray.y, colorType = 0, count = 6)
+                    }
+                    enemies.clear()
+                    finishRun(victory = true)
+                    return
+                }
+            }
+        }
+
+        // Plague Carrier spawns 2 Ash Scarabs on death
+        if (enemy.kind == EnemyKind.PLAGUE_CARRIER && enemies.size < 28) {
+            val sHp = EnemyKind.SCARAB.baseHp * sector.difficultyMultiplier * (1f + currentWave * 0.08f)
+            listOf(-0.04f, 0.04f).forEach { dyOff ->
+                val nLane = (enemy.lane + if (dyOff < 0) -1 else 1).coerceIn(0, ARENA_LANES - 1)
+                enemies.add(
+                    EnemyUnit(
+                        id = nextEntityId++,
+                        kind = EnemyKind.SCARAB,
+                        lane = nLane,
+                        x = enemy.x.coerceIn(0.14f, 0.94f),
+                        y = (enemy.y + dyOff).coerceIn(GRID_TOP, GRID_BOTTOM),
+                        hp = sHp,
+                        maxHp = sHp,
+                        isSummon = true,
+                        enrageApplied = isWardenDead
+                    )
+                )
+            }
+            addCallout("РОЙ!", enemy.x, enemy.y - 0.03f, colorType = 2)
+        }
+
+        // Volatile variant blasts nearby targets
+        if (enemy.variant == EnemyVariant.VOLATILE) {
+            shockwaves.add(ShockwaveEffect(enemy.x, enemy.y, 0.11f, colorType = 2))
+            for (s in sentries) {
+                if (hypot(s.x - enemy.x, s.y - enemy.y) <= 0.11f) s.hp -= 18f
+            }
+        }
+
+        // Cursed Stone tile bonus essence on kill
+        val deathCell = gridCellAt(enemy.x, enemy.y)
+        if (deathCell != null && tileModifierAt(deathCell.first, deathCell.second) == TileModifierKind.CURSED_STONE) {
+            essence += 3
+            addCallout("+3 ПЛИТА", enemy.x, enemy.y - 0.05f, colorType = 0)
+        }
+
+        // Sapper killed at range triggers chain explosion on nearby enemies!
+        if (enemy.kind == EnemyKind.SAPPER) {
+            shockwaves.add(ShockwaveEffect(enemy.x, enemy.y, 0.12f, colorType = 2))
+            emitSound(SoundEvent.EXPLOSION)
+            for (other in enemies.toList()) {
+                if (hypot(other.x - enemy.x, other.y - enemy.y) <= 0.11f) {
+                    damageEnemy(other, 42f, knockback = 0.008f, isCrit = false, bypassShield = true)
+                }
+            }
+        }
+
+        // Power-Up Orb Drops!
+        val greedDropBonus = 1f + vitGreedRank * 0.08f
+        val powerUpChance = (when (enemy.kind) {
+            EnemyKind.BOSS -> 1.0f
+            EnemyKind.ASH_COLOSSUS, EnemyKind.NECROMANCER, EnemyKind.SHIELD_BEARER,
+            EnemyKind.CHRONO_PHANTOM, EnemyKind.VOID_LEECH, EnemyKind.FROST_WEAVER,
+            EnemyKind.PLAGUE_CARRIER, EnemyKind.HEALER_ACOLYTE, EnemyKind.BERSERKER -> 0.26f
+            else -> if (enemy.isSummon) 0.04f else 0.09f
+        } * greedDropBonus).coerceAtMost(1f)
+        if (powerUpDrops.size < 3 && Random.nextFloat() < powerUpChance) {
+            val chosenPowerUp = PowerUpType.entries[Random.nextInt(PowerUpType.entries.size)]
+            powerUpDrops.add(
+                PowerUpDrop(
+                    id = nextEntityId++,
+                    type = chosenPowerUp,
+                    x = enemy.x.coerceIn(GRID_LEFT + 0.02f, 0.88f),
+                    y = enemy.y.coerceIn(0.10f, 0.88f)
+                )
+            )
+        }
+
+        val dropHeal = playerHp < playerMaxHp * 0.72f && Random.nextFloat() < 0.20f
+        if (dropHeal) {
+            orbs.add(EssenceOrb(nextEntityId++, enemy.x, enemy.y, amount = 22, healsPlayer = true))
+        } else {
+            val (dropChance, orbValue) = essenceDropFor(enemy)
+            if (Random.nextFloat() < dropChance) {
+                orbs.add(EssenceOrb(nextEntityId++, enemy.x, enemy.y, amount = orbValue, healsPlayer = false))
             }
         }
     }
@@ -1537,33 +2202,23 @@ class GameSimulation(
         val isEasy = sector.difficultyMultiplier <= 1.05f
         val isMedium = sector.difficultyMultiplier in 1.06f..1.45f
         if (enemy.isSummon) {
-            return (if (isEasy) 0.18f else 0.28f) to 4
+            return (if (isEasy) 0.12f else 0.20f) to 3
         }
         return when (enemy.kind) {
-            EnemyKind.BOSS -> 1.0f to when {
-                isEasy -> 34
-                isMedium -> 42
-                else -> 50
-            }
-            EnemyKind.ASH_COLOSSUS -> 1.0f to when {
-                isEasy -> 14
-                isMedium -> 17
-                else -> 20
-            }
-            EnemyKind.NECROMANCER, EnemyKind.SHIELD_BEARER, EnemyKind.CHRONO_PHANTOM, EnemyKind.VOID_LEECH -> 1.0f to when {
-                isEasy -> 11
-                isMedium -> 13
-                else -> 16
-            }
+            EnemyKind.BOSS -> 1.0f to (if (isEasy) 25 else if (isMedium) 30 else 35)
+            EnemyKind.ASH_COLOSSUS, EnemyKind.PLAGUE_CARRIER -> 1.0f to (if (isEasy) 10 else if (isMedium) 12 else 15)
+            EnemyKind.NECROMANCER, EnemyKind.SHIELD_BEARER, EnemyKind.CHRONO_PHANTOM,
+            EnemyKind.VOID_LEECH, EnemyKind.FROST_WEAVER, EnemyKind.HEALER_ACOLYTE,
+            EnemyKind.BERSERKER -> 0.88f to (if (isEasy) 7 else if (isMedium) 9 else 11)
             EnemyKind.BRUTE, EnemyKind.MARKSMAN, EnemyKind.SAPPER -> when {
-                isEasy -> 0.72f to 8
-                isMedium -> 0.82f to 10
-                else -> 0.90f to 12
+                isEasy -> 0.58f to 6
+                isMedium -> 0.68f to 7
+                else -> 0.78f to 9
             }
-            EnemyKind.WRAITH, EnemyKind.STALKER -> when {
-                isEasy -> 0.44f to 6
-                isMedium -> 0.56f to 7
-                else -> 0.66f to 8
+            EnemyKind.WRAITH, EnemyKind.STALKER, EnemyKind.SCARAB -> when {
+                isEasy -> 0.34f to 4
+                isMedium -> 0.44f to 5
+                else -> 0.54f to 6
             }
         }
     }
@@ -1602,12 +2257,13 @@ class GameSimulation(
 
     private fun respawnWarden() {
         playerRespawnTimer = 0f
-        playerX = 0.22f
+        playerX = 0.28f
         playerY = 0.50f
         playerHp = playerMaxHp
         playerHitFlash = 0.35f
         shockwaves.add(ShockwaveEffect(playerX, playerY, 0.25f, colorType = 1))
         addCallout("ХРАНИТЕЛЬ ВОЗРОЖДЁН!", playerX, playerY - 0.05f, colorType = 3)
+        emitSound(SoundEvent.UPGRADE_SENTRY)
         for (enemy in enemies) {
             if (enemy.enrageApplied) {
                 enemy.maxHp = (enemy.maxHp / 1.5f).coerceAtLeast(1f)
@@ -1659,6 +2315,7 @@ class GameSimulation(
     private fun finishRun(victory: Boolean) {
         val baseShards = (kills * 0.55f + currentWave * 7f + (if (victory) 28f else 5f)) * sector.rewardMultiplier
         val greedMult = 1f + vitGreedRank * 0.08f
+        emitSound(if (victory) SoundEvent.VICTORY else SoundEvent.DEFEAT)
         finishedSummary = RunSummary(
             victory = victory,
             waveReached = currentWave,
@@ -1669,7 +2326,8 @@ class GameSimulation(
             shardsEarned = (baseShards * greedMult).toInt().coerceAtLeast(6),
             durationSec = elapsedSec.toInt().coerceAtLeast(1),
             bossDefeated = bossKilled,
-            locationName = arenaTheme.titleRu
+            locationName = arenaTheme.titleRu,
+            storyStageNumber = sector.storyStageNumber
         )
     }
 }

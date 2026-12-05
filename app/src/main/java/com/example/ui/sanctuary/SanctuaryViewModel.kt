@@ -3,16 +3,23 @@ package com.example.ui.sanctuary
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.audio.GameSoundEngine
+import com.example.audio.SoundEvent
+import com.example.data.ALL_DECK_CARDS
 import com.example.data.AvatarPreset
 import com.example.data.CombatAspect
+import com.example.data.DeckCodec
 import com.example.data.ExpeditionRun
 import com.example.data.GAME_SECTORS
+import com.example.data.GameMode
 import com.example.data.GameProgressRepository
+import com.example.data.MAX_DECK_SIZE
+import com.example.data.STORY_STAGES
 import com.example.data.SectorConfig
 import com.example.data.SentrySkin
 import com.example.data.SkillNodeDef
 import com.example.data.SkillTreeCodec
-import com.example.data.TalentType
+import com.example.data.StoryDeckPersistenceState
 import com.example.data.WardenAvatarState
 import com.example.data.WardenProfile
 import com.example.game.RunSummary
@@ -37,7 +44,8 @@ data class ActiveBattleSession(
     val sector: SectorConfig,
     val profileSnapshot: WardenProfile,
     val sentrySkin: SentrySkin = SentrySkin.RUNIC,
-    val skillRanks: Map<String, Int> = emptyMap()
+    val skillRanks: Map<String, Int> = emptyMap(),
+    val deckCardIds: List<String> = emptyList()
 )
 
 class SanctuaryViewModel(
@@ -48,7 +56,9 @@ class SanctuaryViewModel(
     initialSkillRanks: Map<String, Int> = emptyMap(),
     private val onSkillRanksPersisted: (Map<String, Int>) -> Unit = {},
     initialAvatar: WardenAvatarState = WardenAvatarState(),
-    private val onAvatarPresetSelected: (AvatarPreset) -> WardenAvatarState = { WardenAvatarState(preset = it) }
+    private val onAvatarPresetSelected: (AvatarPreset) -> WardenAvatarState = { WardenAvatarState(preset = it) },
+    initialStoryDeck: StoryDeckPersistenceState = StoryDeckPersistenceState(),
+    private val onStoryDeckPersisted: (StoryDeckPersistenceState) -> Unit = {}
 ) : ViewModel() {
 
     val isCloudBacked: Boolean = repository.isCloudBacked
@@ -99,6 +109,9 @@ class SanctuaryViewModel(
     private val _avatarState = MutableStateFlow(initialAvatar)
     val avatarState: StateFlow<WardenAvatarState> = _avatarState.asStateFlow()
 
+    private val _storyDeckState = MutableStateFlow(initialStoryDeck)
+    val storyDeckState: StateFlow<StoryDeckPersistenceState> = _storyDeckState.asStateFlow()
+
     private val _activeBattle = MutableStateFlow<ActiveBattleSession?>(null)
     val activeBattle: StateFlow<ActiveBattleSession?> = _activeBattle.asStateFlow()
 
@@ -120,24 +133,87 @@ class SanctuaryViewModel(
     fun selectSentrySkin(skin: SentrySkin) {
         _selectedSkin.value = skin
         onSkinPersisted(skin)
+        GameSoundEngine.play(SoundEvent.UI_CLICK)
+    }
+
+    fun selectGameMode(mode: GameMode) {
+        val next = _storyDeckState.value.copy(mode = mode)
+        _storyDeckState.value = next
+        onStoryDeckPersisted(next)
+        GameSoundEngine.play(SoundEvent.UI_CLICK)
+    }
+
+    fun selectStoryStage(stageNumber: Int) {
+        val current = _storyDeckState.value
+        val maxUnlocked = (current.completedStoryStages + 1).coerceIn(1, STORY_STAGES.size)
+        val clamped = stageNumber.coerceIn(1, maxUnlocked)
+        val next = current.copy(selectedStoryStage = clamped)
+        _storyDeckState.value = next
+        onStoryDeckPersisted(next)
+        GameSoundEngine.play(SoundEvent.UI_CLICK)
+    }
+
+    fun toggleDeckCard(cardId: String) {
+        val current = _storyDeckState.value
+        val isStory = current.mode == GameMode.STORY
+        val unlockedIds = if (isStory) {
+            DeckCodec.unlockedStoryCardIds(current.completedStoryStages)
+        } else {
+            ALL_DECK_CARDS.map { it.id }.toSet()
+        }
+        if (cardId !in unlockedIds) return
+
+        val deck = (if (isStory) current.storyDeckIds else current.wavesDeckIds).toMutableList()
+        if (cardId in deck) {
+            if (deck.size <= 1) return // Always keep at least 1 card in deck
+            deck.remove(cardId)
+        } else {
+            if (deck.size >= MAX_DECK_SIZE) {
+                deck.removeAt(0)
+            }
+            deck.add(cardId)
+        }
+        val next = if (isStory) {
+            current.copy(storyDeckIds = deck)
+        } else {
+            current.copy(wavesDeckIds = deck)
+        }
+        _storyDeckState.value = next
+        onStoryDeckPersisted(next)
+        GameSoundEngine.play(SoundEvent.UI_CLICK)
     }
 
     fun selectAvatarPreset(preset: AvatarPreset) {
         _avatarState.value = onAvatarPresetSelected(preset)
-        _actionStatusMessage.value = "Аватар обновлён: ${preset.titleRu}"
+        GameSoundEngine.play(SoundEvent.UI_CLICK)
     }
 
     fun setGalleryAvatar(newState: WardenAvatarState) {
         _avatarState.value = newState
-        _actionStatusMessage.value = "Аватар из галереи установлен!"
+        GameSoundEngine.play(SoundEvent.UPGRADE_SENTRY)
     }
 
-    fun startBattle(sector: SectorConfig, profile: WardenProfile) {
+    fun startBattle(profile: WardenProfile) {
+        val sd = _storyDeckState.value
+        val sector: SectorConfig
+        val deckIds: List<String>
+        if (sd.mode == GameMode.STORY) {
+            val stage = STORY_STAGES.firstOrNull { it.stageNumber == sd.selectedStoryStage } ?: STORY_STAGES.first()
+            sector = stage.sector
+            val unlocked = DeckCodec.unlockedStoryCardIds(sd.completedStoryStages)
+            deckIds = DeckCodec.normalizeDeck(sd.storyDeckIds, unlocked)
+        } else {
+            sector = _selectedSector.value
+            val allIds = ALL_DECK_CARDS.map { it.id }.toSet()
+            deckIds = DeckCodec.normalizeDeck(sd.wavesDeckIds, allIds)
+        }
+        GameSoundEngine.play(SoundEvent.WAVE_START)
         _activeBattle.value = ActiveBattleSession(
             sector = sector,
             profileSnapshot = profile,
             sentrySkin = _selectedSkin.value,
-            skillRanks = _skillRanks.value
+            skillRanks = _skillRanks.value,
+            deckCardIds = deckIds
         )
     }
 
@@ -150,6 +226,7 @@ class SanctuaryViewModel(
     }
 
     fun selectAspect(aspect: CombatAspect) {
+        GameSoundEngine.play(SoundEvent.UI_CLICK)
         viewModelScope.launch {
             repository.setAspect(aspect).onFailure { err ->
                 _actionStatusMessage.value = err.localizedMessage ?: "Не удалось сменить аспект"
@@ -157,34 +234,15 @@ class SanctuaryViewModel(
         }
     }
 
-    fun upgradeTalent(talent: TalentType, currentProfile: WardenProfile) {
-        viewModelScope.launch {
-            repository.upgradeTalent(talent, currentProfile)
-                .onSuccess {
-                    _actionStatusMessage.value = "${talent.titleRu} усилен!"
-                }
-                .onFailure { err ->
-                    _actionStatusMessage.value = err.localizedMessage ?: "Не удалось улучшить талант"
-                }
-        }
-    }
-
+    // Silent Skill Tree upgrades (no snackbar notifications!)
     fun upgradeSkillNode(node: SkillNodeDef, currentProfile: WardenProfile) {
         val currentMap = _skillRanks.value
-        if (!SkillTreeCodec.isNodeUnlocked(node, currentMap)) {
-            _actionStatusMessage.value = "Сначала изучите предыдущий узел ветви"
-            return
-        }
+        if (!SkillTreeCodec.isNodeUnlocked(node, currentMap)) return
         val currentRank = currentMap[node.id] ?: 0
-        if (currentRank >= node.maxRank) {
-            _actionStatusMessage.value = "Узел уже максимального ранга"
-            return
-        }
+        if (currentRank >= node.maxRank) return
         val cost = node.costForNextRank(currentRank)
-        if (currentProfile.ashShards < cost) {
-            _actionStatusMessage.value = "Недостаточно Осколков Пепла (нужно $cost)"
-            return
-        }
+        if (currentProfile.ashShards < cost) return
+
         viewModelScope.launch {
             repository.spendShards(cost, currentProfile)
                 .onSuccess {
@@ -193,10 +251,7 @@ class SanctuaryViewModel(
                     }
                     _skillRanks.value = nextMap
                     onSkillRanksPersisted(nextMap)
-                    _actionStatusMessage.value = "${node.titleRu}: ранг ${currentRank + 1}/${node.maxRank}!"
-                }
-                .onFailure { err ->
-                    _actionStatusMessage.value = err.localizedMessage ?: "Не удалось улучшить узел древа"
+                    GameSoundEngine.play(SoundEvent.SKILL_UPGRADE)
                 }
         }
     }
@@ -204,9 +259,6 @@ class SanctuaryViewModel(
     fun updateDisplayName(newName: String) {
         viewModelScope.launch {
             repository.updateDisplayName(newName)
-                .onSuccess {
-                    _actionStatusMessage.value = "Имя Хранителя обновлено"
-                }
                 .onFailure { err ->
                     _actionStatusMessage.value = err.localizedMessage ?: "Недопустимое имя"
                 }
@@ -218,6 +270,32 @@ class SanctuaryViewModel(
         sector: SectorConfig,
         summary: RunSummary
     ) {
+        var bonusShards = 0L
+        if (summary.victory && summary.storyStageNumber > 0) {
+            val current = _storyDeckState.value
+            val stageNum = summary.storyStageNumber
+            val firstTimeClear = stageNum > current.completedStoryStages
+            val stageDef = STORY_STAGES.firstOrNull { it.stageNumber == stageNum }
+            if (firstTimeClear && stageDef != null) {
+                bonusShards = stageDef.bonusShards
+                val newCompleted = stageNum.coerceAtMost(STORY_STAGES.size)
+                val unlocked = DeckCodec.unlockedStoryCardIds(newCompleted)
+                val nextDeck = current.storyDeckIds.toMutableList()
+                stageDef.rewardCardIds.forEach { cardId ->
+                    if (cardId !in nextDeck && nextDeck.size < MAX_DECK_SIZE) {
+                        nextDeck.add(cardId)
+                    }
+                }
+                val nextState = current.copy(
+                    completedStoryStages = newCompleted,
+                    selectedStoryStage = (newCompleted + 1).coerceIn(1, STORY_STAGES.size),
+                    storyDeckIds = DeckCodec.normalizeDeck(nextDeck, unlocked)
+                )
+                _storyDeckState.value = nextState
+                onStoryDeckPersisted(nextState)
+            }
+        }
+
         viewModelScope.launch {
             repository.recordExpeditionResult(
                 currentProfile = currentProfile,
@@ -229,7 +307,7 @@ class SanctuaryViewModel(
                 kills = summary.kills,
                 chronoKills = summary.chronoKills,
                 sentriesBuilt = summary.sentriesBuilt,
-                shardsEarned = summary.shardsEarned,
+                shardsEarned = summary.shardsEarned + bonusShards.toInt(),
                 durationSec = summary.durationSec
             ).onFailure { err ->
                 _actionStatusMessage.value = err.localizedMessage ?: "Не удалось сохранить экспедицию"

@@ -34,16 +34,25 @@ import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Style
 import androidx.compose.material.icons.filled.Timelapse
-import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.outlined.Style
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -69,6 +78,8 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -96,14 +107,22 @@ import androidx.credentials.CredentialManager
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.BuildConfig
 import com.example.R
+import com.example.audio.GameSoundEngine
+import com.example.audio.SoundEvent
 import com.example.auth.signOutUser
 import com.example.data.CombatAspect
+import com.example.data.DeckCodec
 import com.example.data.ExpeditionRun
 import com.example.data.GAME_SECTORS
+import com.example.data.GameMode
+import com.example.data.MAX_DECK_SIZE
+import com.example.data.STORY_STAGES
 import com.example.data.SectorConfig
 import com.example.data.SentrySkin
 import com.example.data.SentryType
 import com.example.data.SkillTreeCodec
+import com.example.data.StoryDeckPersistenceState
+import com.example.data.TacticalItemType
 import com.example.data.WardenAvatarState
 import com.example.data.WardenProfile
 import com.example.game.EnemyKind
@@ -128,15 +147,17 @@ enum class SanctuaryTab(
     val unselectedIcon: ImageVector
 ) {
     CITADEL(R.string.tab_citadel, Icons.Filled.Shield, Icons.Outlined.Shield),
+    DECK(R.string.tab_deck, Icons.Filled.Style, Icons.Outlined.Style),
     FORGE(R.string.tab_forge, Icons.Filled.LocalFireDepartment, Icons.Outlined.LocalFireDepartment),
-    CHRONICLE(R.string.tab_chronicle, Icons.Filled.History, Icons.Outlined.History),
     PROFILE(R.string.tab_profile, Icons.Filled.Person, Icons.Outlined.Person)
 }
 
 @Composable
 fun SanctuaryScreen(
     viewModel: SanctuaryViewModel,
-    onLaunchExpedition: (SectorConfig, WardenProfile) -> Unit,
+    soundEnabled: Boolean = true,
+    onToggleSound: () -> Unit = {},
+    onLaunchExpedition: (WardenProfile) -> Unit,
     onPickGalleryAvatar: (Uri) -> Unit = {},
     onExitOfflineMode: () -> Unit
 ) {
@@ -146,6 +167,7 @@ fun SanctuaryScreen(
     val selectedSkin by viewModel.selectedSkin.collectAsStateWithLifecycle()
     val skillRanks by viewModel.skillRanks.collectAsStateWithLifecycle()
     val avatarState by viewModel.avatarState.collectAsStateWithLifecycle()
+    val storyDeckState by viewModel.storyDeckState.collectAsStateWithLifecycle()
     val statusMessage by viewModel.actionStatusMessage.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(SanctuaryTab.CITADEL) }
@@ -181,7 +203,10 @@ fun SanctuaryScreen(
                             val selected = currentTab == tab
                             NavigationBarItem(
                                 selected = selected,
-                                onClick = { currentTab = tab },
+                                onClick = {
+                                    GameSoundEngine.play(SoundEvent.UI_CLICK)
+                                    currentTab = tab
+                                },
                                 icon = {
                                     Icon(
                                         imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
@@ -226,7 +251,10 @@ fun SanctuaryScreen(
                             val selected = currentTab == tab
                             NavigationRailItem(
                                 selected = selected,
-                                onClick = { currentTab = tab },
+                                onClick = {
+                                    GameSoundEngine.play(SoundEvent.UI_CLICK)
+                                    currentTab = tab
+                                },
                                 icon = {
                                     Icon(
                                         imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
@@ -309,17 +337,34 @@ fun SanctuaryScreen(
                                         profile = profile,
                                         avatar = avatarState,
                                         totalPower = totalPower,
+                                        soundEnabled = soundEnabled,
+                                        onToggleSound = onToggleSound,
                                         onAvatarClick = { showAvatarDialog = true }
                                     )
                                     when (currentTab) {
                                         SanctuaryTab.CITADEL -> CitadelTabContent(
                                             profile = profile,
+                                            storyDeckState = storyDeckState,
                                             selectedSector = selectedSector,
                                             selectedSkin = selectedSkin,
+                                            onSelectGameMode = viewModel::selectGameMode,
+                                            onSelectStoryStage = viewModel::selectStoryStage,
                                             onSelectSector = viewModel::selectSector,
                                             onSelectAspect = viewModel::selectAspect,
                                             onSelectSkin = viewModel::selectSentrySkin,
-                                            onLaunchExpedition = { onLaunchExpedition(selectedSector, profile) }
+                                            onOpenDeckBuilder = {
+                                                GameSoundEngine.play(SoundEvent.UI_CLICK)
+                                                currentTab = SanctuaryTab.DECK
+                                            },
+                                            onLaunchExpedition = { onLaunchExpedition(profile) }
+                                        )
+                                        SanctuaryTab.DECK -> DeckTabContent(
+                                            profile = profile,
+                                            storyDeckState = storyDeckState,
+                                            selectedSkin = selectedSkin,
+                                            onToggleCard = viewModel::toggleDeckCard,
+                                            onSelectAspect = viewModel::selectAspect,
+                                            onSelectSkin = viewModel::selectSentrySkin
                                         )
                                         SanctuaryTab.FORGE -> SkillTreeTabContent(
                                             profile = profile,
@@ -328,15 +373,15 @@ fun SanctuaryScreen(
                                                 viewModel.upgradeSkillNode(node, profile)
                                             }
                                         )
-                                        SanctuaryTab.CHRONICLE -> ChronicleTabContent(
-                                            runsState = runsUiState,
-                                            onDeleteRun = viewModel::deleteRun
-                                        )
                                         SanctuaryTab.PROFILE -> ProfileTabContent(
                                             profile = profile,
                                             avatar = avatarState,
                                             totalPower = totalPower,
                                             isCloudBacked = viewModel.isCloudBacked,
+                                            soundEnabled = soundEnabled,
+                                            onToggleSound = onToggleSound,
+                                            runsState = runsUiState,
+                                            onDeleteRun = viewModel::deleteRun,
                                             onChangeAvatarClick = { showAvatarDialog = true },
                                             onRename = viewModel::updateDisplayName,
                                             onExitOfflineMode = onExitOfflineMode
@@ -357,6 +402,8 @@ private fun TopCurrencyBar(
     profile: WardenProfile,
     avatar: WardenAvatarState,
     totalPower: Int,
+    soundEnabled: Boolean,
+    onToggleSound: () -> Unit,
     onAvatarClick: () -> Unit
 ) {
     Surface(
@@ -367,7 +414,7 @@ private fun TopCurrencyBar(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -400,27 +447,46 @@ private fun TopCurrencyBar(
                 }
             }
 
-            Surface(
-                color = CharcoalStone,
-                shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, MoltenAmber.copy(alpha = 0.55f))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                IconButton(
+                    onClick = onToggleSound,
+                    modifier = Modifier
+                        .size(36.dp)
+                        .testTag("top_sound_toggle")
                 ) {
                     Icon(
-                        imageVector = Icons.Filled.AutoAwesome,
-                        contentDescription = "Осколки пепла",
-                        tint = MoltenAmber,
-                        modifier = Modifier.size(16.dp)
+                        imageVector = if (soundEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
+                        contentDescription = if (soundEnabled) "Звук вкл" else "Звук выкл",
+                        tint = if (soundEnabled) SpectralCyan else MistGray,
+                        modifier = Modifier.size(18.dp)
                     )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "${profile.ashShards}",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MoltenAmber
-                    )
+                }
+
+                Surface(
+                    color = CharcoalStone,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, MoltenAmber.copy(alpha = 0.55f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.AutoAwesome,
+                            contentDescription = "Осколки пепла",
+                            tint = MoltenAmber,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = "${profile.ashShards}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MoltenAmber
+                        )
+                    }
                 }
             }
         }
@@ -430,13 +496,23 @@ private fun TopCurrencyBar(
 @Composable
 private fun CitadelTabContent(
     profile: WardenProfile,
+    storyDeckState: StoryDeckPersistenceState,
     selectedSector: SectorConfig,
     selectedSkin: SentrySkin,
+    onSelectGameMode: (GameMode) -> Unit,
+    onSelectStoryStage: (Int) -> Unit,
     onSelectSector: (SectorConfig) -> Unit,
     onSelectAspect: (CombatAspect) -> Unit,
     onSelectSkin: (SentrySkin) -> Unit,
+    onOpenDeckBuilder: () -> Unit,
     onLaunchExpedition: () -> Unit
 ) {
+    val isStory = storyDeckState.mode == GameMode.STORY
+    val currentStage = STORY_STAGES.firstOrNull { it.stageNumber == storyDeckState.selectedStoryStage }
+        ?: STORY_STAGES.first()
+    val displayedSector = if (isStory) currentStage.sector else selectedSector
+    val activeDeckIds = if (isStory) storyDeckState.storyDeckIds else storyDeckState.wavesDeckIds
+
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isWide = maxWidth >= 600.dp
 
@@ -453,10 +529,16 @@ private fun CitadelTabContent(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    ModeSelectorBar(
+                        activeMode = storyDeckState.mode,
+                        onSelectMode = onSelectGameMode
+                    )
                     CitadelHeroCard(
                         profile = profile,
-                        selectedSector = selectedSector,
+                        selectedSector = displayedSector,
+                        activeDeckCount = activeDeckIds.size,
                         compactBanner = true,
+                        onOpenDeckBuilder = onOpenDeckBuilder,
                         onLaunchExpedition = onLaunchExpedition
                     )
                     CompactSkinSelector(
@@ -470,10 +552,17 @@ private fun CitadelTabContent(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    DifficultySliderCard(
-                        selectedSector = selectedSector,
-                        onSelectSector = onSelectSector
-                    )
+                    if (isStory) {
+                        StoryStageProgressionCard(
+                            storyDeckState = storyDeckState,
+                            onSelectStoryStage = onSelectStoryStage
+                        )
+                    } else {
+                        DifficultySliderCard(
+                            selectedSector = selectedSector,
+                            onSelectSector = onSelectSector
+                        )
+                    }
                     CompactAspectSelector(
                         activeAspect = profile.aspectEnum(),
                         onSelectAspect = onSelectAspect
@@ -488,16 +577,29 @@ private fun CitadelTabContent(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                ModeSelectorBar(
+                    activeMode = storyDeckState.mode,
+                    onSelectMode = onSelectGameMode
+                )
                 CitadelHeroCard(
                     profile = profile,
-                    selectedSector = selectedSector,
+                    selectedSector = displayedSector,
+                    activeDeckCount = activeDeckIds.size,
                     compactBanner = false,
+                    onOpenDeckBuilder = onOpenDeckBuilder,
                     onLaunchExpedition = onLaunchExpedition
                 )
-                DifficultySliderCard(
-                    selectedSector = selectedSector,
-                    onSelectSector = onSelectSector
-                )
+                if (isStory) {
+                    StoryStageProgressionCard(
+                        storyDeckState = storyDeckState,
+                        onSelectStoryStage = onSelectStoryStage
+                    )
+                } else {
+                    DifficultySliderCard(
+                        selectedSector = selectedSector,
+                        onSelectSector = onSelectSector
+                    )
+                }
                 CompactAspectSelector(
                     activeAspect = profile.aspectEnum(),
                     onSelectAspect = onSelectAspect
@@ -512,10 +614,59 @@ private fun CitadelTabContent(
 }
 
 @Composable
+private fun ModeSelectorBar(
+    activeMode: GameMode,
+    onSelectMode: (GameMode) -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        GameMode.entries.forEach { mode ->
+            val selected = activeMode == mode
+            val accent = if (mode == GameMode.STORY) MoltenAmber else SpectralCyan
+            Surface(
+                color = if (selected) accent.copy(alpha = 0.22f) else ObsidianSurface,
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(
+                    width = if (selected) 1.5.dp else 1.dp,
+                    color = if (selected) accent else BorderRune
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable { onSelectMode(mode) }
+                    .testTag("mode_button_${mode.name.lowercase()}")
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = mode.titleRu.uppercase(),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = if (selected) ParchmentIvory else MistGray
+                    )
+                    Text(
+                        text = if (mode == GameMode.STORY) "Кампания и открытия" else "Весь арсенал сразу",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (selected) accent else MistGray.copy(alpha = 0.7f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun CitadelHeroCard(
     profile: WardenProfile,
     selectedSector: SectorConfig,
+    activeDeckCount: Int,
     compactBanner: Boolean,
+    onOpenDeckBuilder: () -> Unit,
     onLaunchExpedition: () -> Unit
 ) {
     Card(
@@ -527,7 +678,7 @@ private fun CitadelHeroCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(if (compactBanner) 96.dp else 104.dp)
+                .height(if (compactBanner) 92.dp else 100.dp)
         ) {
             Image(
                 painter = painterResource(id = R.drawable.img_hero_sanctuary_1796322516890),
@@ -579,11 +730,35 @@ private fun CitadelHeroCard(
         Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 CompactMetricChip("ВОЛНЫ", "${selectedSector.wavesCount}", MoltenAmber, Modifier.weight(1f))
                 CompactMetricChip("НАГРАДА", "x${selectedSector.rewardMultiplier}", JadeSoul, Modifier.weight(1f))
-                CompactMetricChip("РЕКОРД", "${profile.bestScore}", SpectralCyan, Modifier.weight(1f))
+                CompactMetricChip(
+                    label = "КОЛОДА",
+                    value = "$activeDeckCount/$MAX_DECK_SIZE",
+                    color = SpectralCyan,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(onClick = onOpenDeckBuilder)
+                )
+            }
+            if (selectedSector.unlockRewardSummaryRu.isNotBlank()) {
+                Spacer(Modifier.height(6.dp))
+                Surface(
+                    color = JadeSoul.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, JadeSoul.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = selectedSector.unlockRewardSummaryRu,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = JadeSoul,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                    )
+                }
             }
             Spacer(Modifier.height(8.dp))
             Button(
@@ -605,6 +780,134 @@ private fun CitadelHeroCard(
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun StoryStageProgressionCard(
+    storyDeckState: StoryDeckPersistenceState,
+    onSelectStoryStage: (Int) -> Unit
+) {
+    val maxUnlockedStage = (storyDeckState.completedStoryStages + 1).coerceIn(1, STORY_STAGES.size)
+    val selectedStage = STORY_STAGES.firstOrNull { it.stageNumber == storyDeckState.selectedStoryStage }
+        ?: STORY_STAGES.first()
+
+    Surface(
+        color = ObsidianSurface,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, BorderRune),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "СЮЖЕТНАЯ КАМПАНИЯ (${storyDeckState.completedStoryStages}/${STORY_STAGES.size})",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MoltenAmber
+                )
+                Text(
+                    text = "Этап ${selectedStage.stageNumber}: ${selectedStage.sector.difficultyLabelRu}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = SpectralCyan,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                STORY_STAGES.forEach { stage ->
+                    val completed = stage.stageNumber <= storyDeckState.completedStoryStages
+                    val unlocked = stage.stageNumber <= maxUnlockedStage
+                    val selected = stage.stageNumber == storyDeckState.selectedStoryStage
+                    val borderColor = when {
+                        selected -> MoltenAmber
+                        completed -> JadeSoul
+                        unlocked -> SpectralCyan
+                        else -> BorderRune.copy(alpha = 0.5f)
+                    }
+                    Surface(
+                        color = when {
+                            selected -> MoltenAmber.copy(alpha = 0.22f)
+                            completed -> JadeSoul.copy(alpha = 0.14f)
+                            unlocked -> CharcoalStone
+                            else -> ObsidianVoid
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(if (selected) 1.5.dp else 1.dp, borderColor),
+                        modifier = Modifier
+                            .width(68.dp)
+                            .clickable(enabled = unlocked) { onSelectStoryStage(stage.stageNumber) }
+                            .testTag("story_stage_${stage.stageNumber}")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(vertical = 6.dp, horizontal = 4.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = "Э${stage.stageNumber}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (unlocked) ParchmentIvory else MistGray.copy(alpha = 0.45f)
+                                )
+                                if (completed) {
+                                    Spacer(Modifier.width(3.dp))
+                                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = JadeSoul, modifier = Modifier.size(12.dp))
+                                } else if (!unlocked) {
+                                    Spacer(Modifier.width(3.dp))
+                                    Icon(Icons.Filled.Lock, contentDescription = null, tint = MistGray.copy(alpha = 0.5f), modifier = Modifier.size(12.dp))
+                                }
+                            }
+                            Text(
+                                text = stage.sector.difficultyLabelRu,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (unlocked) borderColor else MistGray.copy(alpha = 0.45f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Surface(
+                color = CharcoalStone,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, BorderRune),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                    Text(
+                        text = "${selectedStage.sector.nameRu} • Босс: ${selectedStage.sector.bossTitleRu}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ParchmentIvory
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = selectedStage.sector.loreRu,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MistGray,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = "Босс: ${selectedStage.sector.bossArchetype.mechanicSummaryRu}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CrimsonEmber
+                    )
+                }
             }
         }
     }
@@ -638,7 +941,7 @@ private fun DifficultySliderCard(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "СЛОЖНОСТЬ РУБЕЖА",
+                    text = "РЕЖИМ ВОЛН • СЛОЖНОСТЬ",
                     style = MaterialTheme.typography.labelLarge,
                     color = MistGray
                 )
@@ -706,7 +1009,7 @@ private fun DifficultySliderCard(
             ) {
                 Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
                     Text(
-                        text = "${selectedSector.nameRu} • Мощь ${selectedSector.recommendedPower}+ • Босс: ${selectedSector.bossTitleRu}",
+                        text = "${selectedSector.nameRu} • Босс: ${selectedSector.bossTitleRu}",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = ParchmentIvory,
@@ -715,7 +1018,7 @@ private fun DifficultySliderCard(
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        text = selectedSector.loreRu,
+                        text = selectedSector.bossArchetype.mechanicSummaryRu,
                         style = MaterialTheme.typography.bodySmall,
                         color = MistGray,
                         maxLines = 2,
@@ -728,7 +1031,7 @@ private fun DifficultySliderCard(
 }
 
 @Composable
-private fun CompactAspectSelector(
+internal fun CompactAspectSelector(
     activeAspect: CombatAspect,
     onSelectAspect: (CombatAspect) -> Unit
 ) {
@@ -820,7 +1123,7 @@ private fun CompactAspectSelector(
 }
 
 @Composable
-private fun CompactSkinSelector(
+internal fun CompactSkinSelector(
     selectedSkin: SentrySkin,
     onSelectSkin: (SentrySkin) -> Unit
 ) {
@@ -923,199 +1226,15 @@ private fun CompactMetricChip(label: String, value: String, color: Color, modifi
 
 
 @Composable
-private fun ChronicleTabContent(
-    runsState: UiState<List<ExpeditionRun>>,
-    onDeleteRun: (String) -> Unit
-) {
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxSize()
-    ) {
-        item {
-            Text(
-                text = "Хроника Экспедиций",
-                style = MaterialTheme.typography.headlineLarge,
-                color = ParchmentIvory
-            )
-        }
-
-        when (runsState) {
-            is UiState.Loading -> {
-                item {
-                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(color = MoltenAmber)
-                    }
-                }
-            }
-            is UiState.Error -> {
-                item {
-                    Surface(
-                        color = CrimsonEmber.copy(alpha = 0.14f),
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, CrimsonEmber)
-                    ) {
-                        Text(
-                            text = runsState.message,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = ParchmentIvory,
-                            modifier = Modifier.padding(14.dp)
-                        )
-                    }
-                }
-            }
-            is UiState.Success -> {
-                val runs = runsState.data
-                if (runs.isEmpty()) {
-                    item {
-                        Surface(
-                            color = CharcoalStone,
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, BorderRune),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(24.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.History,
-                                    contentDescription = null,
-                                    tint = MoltenAmber,
-                                    modifier = Modifier.size(36.dp)
-                                )
-                                Spacer(Modifier.height(8.dp))
-                                Text(
-                                    text = "Летопись пока пуста",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = ParchmentIvory
-                                )
-                                Spacer(Modifier.height(4.dp))
-                                Text(
-                                    text = "Завершите первую экспедицию в Цитадели, чтобы сохранить отчёт о бое.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MistGray
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    items(runs, key = { it.id }) { run ->
-                        val win = run.victoryAchieved()
-                        val badgeColor = if (win) JadeSoul else CrimsonEmber
-                        Surface(
-                            color = CharcoalStone,
-                            shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.dp, BorderRune),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(14.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            text = if (win) "ПОБЕДА" else "ПОРАЖЕНИЕ",
-                                            style = MaterialTheme.typography.labelLarge,
-                                            color = badgeColor
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(
-                                            text = "• ${run.sectorName}",
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = ParchmentIvory,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    Spacer(Modifier.height(4.dp))
-                                    Text(
-                                        text = "Счёт ${run.score} • Волна ${run.waveReached} • Убийств ${run.kills} (Хроно: ${run.chronoKills})",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MistGray
-                                    )
-                                    Text(
-                                        text = "+${run.shardsEarned} осколков • Стражей: ${run.sentriesBuilt} • ${run.durationSec}с",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MoltenAmber
-                                    )
-                                }
-                                IconButton(
-                                    onClick = { onDeleteRun(run.id) },
-                                    modifier = Modifier.testTag("delete_run_${run.id}")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.DeleteOutline,
-                                        contentDescription = "Удалить запись",
-                                        tint = MistGray
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // Tactical Field Manual (Sentries & Foes)
-        item {
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = "ТАКТИЧЕСКИЙ КОДЕКС (СТРАЖИ И ВРАГИ)",
-                style = MaterialTheme.typography.labelLarge,
-                color = MistGray
-            )
-            Spacer(Modifier.height(8.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SentryType.entries.forEach { s ->
-                    Surface(
-                        color = ObsidianSurface,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, BorderRune),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Filled.Bolt, contentDescription = null, tint = SpectralCyan, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("${s.titleRu} (${s.essenceCost} эсс.)", style = MaterialTheme.typography.titleMedium, color = ParchmentIvory)
-                                Text(s.roleRu, style = MaterialTheme.typography.bodyMedium, color = MistGray)
-                            }
-                        }
-                    }
-                }
-                EnemyKind.entries.forEach { e ->
-                    Surface(
-                        color = ObsidianSurface,
-                        shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, BorderRune),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(e.titleRu, style = MaterialTheme.typography.titleMedium, color = CrimsonEmber)
-                            Text("HP ${e.baseHp.toInt()} • Очки ${e.scoreValue}", style = MaterialTheme.typography.labelSmall, color = MistGray)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun ProfileTabContent(
     profile: WardenProfile,
     avatar: WardenAvatarState,
     totalPower: Int,
     isCloudBacked: Boolean,
+    soundEnabled: Boolean,
+    onToggleSound: () -> Unit,
+    runsState: UiState<List<ExpeditionRun>>,
+    onDeleteRun: (String) -> Unit,
     onChangeAvatarClick: () -> Unit,
     onRename: (String) -> Unit,
     onExitOfflineMode: () -> Unit
@@ -1129,6 +1248,8 @@ private fun ProfileTabContent(
 
     var showRenameDialog by remember { mutableStateOf(false) }
     var draftName by remember(profile.displayName) { mutableStateOf(profile.displayName) }
+    var showCodex by remember { mutableStateOf(false) }
+    var showHistory by remember { mutableStateOf(false) }
 
     if (showRenameDialog) {
         AlertDialog(
@@ -1170,7 +1291,7 @@ private fun ProfileTabContent(
 
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier.fillMaxSize()
     ) {
         item {
@@ -1279,8 +1400,230 @@ private fun ProfileTabContent(
             }
         }
 
+        // Sound Toggle Card
         item {
-            Spacer(Modifier.height(8.dp))
+            Surface(
+                color = ObsidianSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, BorderRune),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleSound)
+                    .testTag("profile_sound_row")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = if (soundEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
+                            contentDescription = null,
+                            tint = if (soundEnabled) SpectralCyan else MistGray
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column {
+                            Text("Звуковые эффекты", style = MaterialTheme.typography.titleMedium, color = ParchmentIvory)
+                            Text("Удары, выстрелы, сферы и сигналы", style = MaterialTheme.typography.bodySmall, color = MistGray)
+                        }
+                    }
+                    Switch(
+                        checked = soundEnabled,
+                        onCheckedChange = { onToggleSound() },
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = ObsidianVoid,
+                            checkedTrackColor = SpectralCyan
+                        )
+                    )
+                }
+            }
+        }
+
+        // Collapsible Battle Chronicle
+        item {
+            Surface(
+                color = ObsidianSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, BorderRune),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        GameSoundEngine.play(SoundEvent.UI_CLICK)
+                        showHistory = !showHistory
+                    }
+                    .testTag("profile_chronicle_toggle")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.History, contentDescription = null, tint = MoltenAmber)
+                        Spacer(Modifier.width(10.dp))
+                        Text("Хроника последних боёв", style = MaterialTheme.typography.titleMedium, color = ParchmentIvory)
+                    }
+                    Icon(
+                        imageVector = if (showHistory) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        contentDescription = null,
+                        tint = MistGray
+                    )
+                }
+            }
+        }
+
+        if (showHistory) {
+            when (runsState) {
+                is UiState.Loading -> {
+                    item {
+                        Box(Modifier.fillMaxWidth().padding(12.dp), contentAlignment = Alignment.Center) {
+                            CircularProgressIndicator(color = MoltenAmber, modifier = Modifier.size(24.dp))
+                        }
+                    }
+                }
+                is UiState.Error -> {
+                    item {
+                        Text(runsState.message, style = MaterialTheme.typography.bodySmall, color = CrimsonEmber)
+                    }
+                }
+                is UiState.Success -> {
+                    val runs = runsState.data
+                    if (runs.isEmpty()) {
+                        item {
+                            Text(
+                                text = "Летопись пока пуста — завершите первую битву.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MistGray,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            )
+                        }
+                    } else {
+                        items(runs, key = { it.id }) { run ->
+                            val win = run.victoryAchieved()
+                            Surface(
+                                color = CharcoalStone,
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, BorderRune),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "${if (win) "ПОБЕДА" else "ПОРАЖЕНИЕ"} • ${run.sectorName}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = if (win) JadeSoul else CrimsonEmber,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "Счёт ${run.score} • Волна ${run.waveReached} • +${run.shardsEarned} осколков • ${run.durationSec}с",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MistGray
+                                        )
+                                    }
+                                    IconButton(
+                                        onClick = { onDeleteRun(run.id) },
+                                        modifier = Modifier.testTag("delete_run_${run.id}")
+                                    ) {
+                                        Icon(Icons.Filled.DeleteOutline, contentDescription = "Удалить", tint = MistGray)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Collapsible Tactical Codex
+        item {
+            Surface(
+                color = ObsidianSurface,
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, BorderRune),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable {
+                        GameSoundEngine.play(SoundEvent.UI_CLICK)
+                        showCodex = !showCodex
+                    }
+                    .testTag("profile_codex_toggle")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.MenuBook, contentDescription = null, tint = SpectralCyan)
+                        Spacer(Modifier.width(10.dp))
+                        Text("Кодекс врагов, башен и предметов", style = MaterialTheme.typography.titleMedium, color = ParchmentIvory)
+                    }
+                    Icon(
+                        imageVector = if (showCodex) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        contentDescription = null,
+                        tint = MistGray
+                    )
+                }
+            }
+        }
+
+        if (showCodex) {
+            items(SentryType.entries.toList()) { s ->
+                Surface(
+                    color = CharcoalStone,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, BorderRune),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text("${s.titleRu} • ${s.essenceCost} эсс.", style = MaterialTheme.typography.labelLarge, color = SpectralCyan)
+                        Text(s.roleRu, style = MaterialTheme.typography.bodySmall, color = MistGray)
+                    }
+                }
+            }
+            items(TacticalItemType.entries.toList()) { itemDef ->
+                Surface(
+                    color = CharcoalStone,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, BorderRune),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text(
+                            text = "${itemDef.titleRu} • ${if (itemDef.isPassive) "Пассив" else "${itemDef.essenceCost} эсс."}",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MoltenAmber
+                        )
+                        Text(itemDef.roleRu, style = MaterialTheme.typography.bodySmall, color = MistGray)
+                    }
+                }
+            }
+            items(EnemyKind.entries.toList()) { e ->
+                Surface(
+                    color = CharcoalStone,
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, BorderRune),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(e.titleRu, style = MaterialTheme.typography.labelLarge, color = CrimsonEmber)
+                        Text("HP ${e.baseHp.toInt()} • Очки ${e.scoreValue}", style = MaterialTheme.typography.labelSmall, color = MistGray)
+                    }
+                }
+            }
+        }
+
+        item {
+            Spacer(Modifier.height(4.dp))
             OutlinedButton(
                 onClick = {
                     if (isCloudBacked) {
@@ -1307,7 +1650,7 @@ private fun ProfileTabContent(
                     fontWeight = FontWeight.SemiBold
                 )
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(10.dp))
             Box(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center

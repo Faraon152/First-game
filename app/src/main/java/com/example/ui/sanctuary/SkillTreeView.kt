@@ -70,6 +70,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.audio.GameSoundEngine
+import com.example.audio.SoundEvent
 import com.example.data.SKILL_TREE_NODES
 import com.example.data.SkillBranch
 import com.example.data.SkillNodeDef
@@ -185,6 +187,7 @@ internal fun SkillTreeTabContent(
                     border = BorderStroke(1.dp, if (selected) accent else BorderRune),
                     modifier = Modifier
                         .clickable {
+                            GameSoundEngine.play(SoundEvent.UI_CLICK)
                             activeFocusBranch = branch
                             when (branch) {
                                 SkillBranch.CORE -> {
@@ -401,7 +404,10 @@ internal fun SkillTreeTabContent(
                             modifier = Modifier
                                 .offset { IntOffset(xPx, yPx) }
                                 .width(boxW)
-                                .clickable { selectedNodeId = node.id }
+                                .clickable {
+                                    GameSoundEngine.play(SoundEvent.UI_CLICK)
+                                    selectedNodeId = node.id
+                                }
                                 .testTag("skill_node_${node.id}"),
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {

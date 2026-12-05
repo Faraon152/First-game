@@ -29,7 +29,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Close
@@ -64,9 +66,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.example.audio.GameSoundEngine
+import com.example.audio.SoundEvent
+import com.example.data.DEFAULT_WAVES_DECK_IDS
+import com.example.data.DeckCard
 import com.example.data.SectorConfig
 import com.example.data.SentrySkin
 import com.example.data.SentryType
+import com.example.data.TacticalItemType
 import com.example.data.WardenProfile
 import com.example.ui.theme.BorderRune
 import com.example.ui.theme.CharcoalStone
@@ -96,59 +103,93 @@ fun GameArenaScreen(
     profile: WardenProfile,
     sentrySkin: SentrySkin = SentrySkin.RUNIC,
     skillRanks: Map<String, Int> = emptyMap(),
+    deckCardIds: List<String> = DEFAULT_WAVES_DECK_IDS,
+    soundEnabled: Boolean = true,
+    onToggleSound: () -> Unit = {},
     showAbilityHint: Boolean = false,
-    onDismissAbilityHint: () -> Unit = {},
+    onAbilityHintShown: () -> Unit = {},
     onRunFinished: (RunSummary) -> Unit,
     onAbandonRun: () -> Unit
 ) {
-    val sim = remember(sector.id, profile.userId, sentrySkin, skillRanks) {
-        GameSimulation(sector, profile, sentrySkin = sentrySkin, skillRanks = skillRanks)
+    val sim = remember(sector.id, profile.userId, sentrySkin, skillRanks, deckCardIds) {
+        GameSimulation(
+            sector = sector,
+            profile = profile,
+            sentrySkin = sentrySkin,
+            skillRanks = skillRanks,
+            deckCardIds = deckCardIds
+        )
     }
     var tickCounter by remember { mutableIntStateOf(0) }
     var isPaused by remember { mutableStateOf(false) }
+    var showExitConfirm by remember { mutableStateOf(false) }
     var selectedSentry by remember { mutableStateOf<SentryType?>(null) }
+    var selectedItem by remember { mutableStateOf<TacticalItemType?>(null) }
     var reclaimMode by remember { mutableStateOf(false) }
     var inspectedSentryId by remember { mutableStateOf<Int?>(null) }
     var autoFireState by remember { mutableStateOf(true) }
     var doubleSpeedState by remember { mutableStateOf(false) }
-    var reportedFinish by remember { mutableStateOf(false) }
-    var abilityHintVisible by remember(showAbilityHint) { mutableStateOf(showAbilityHint) }
+    var finishedSummaryState by remember(sim) { mutableStateOf<RunSummary?>(null) }
+    var reportedFinish by remember(sim) { mutableStateOf(false) }
+
+    var abilityHintVisible by remember(sim, showAbilityHint) { mutableStateOf(showAbilityHint) }
+    var hintCountRecorded by remember(sim) { mutableStateOf(false) }
     var activeAbilityTooltip by remember { mutableStateOf<String?>(null) }
 
-    // Floating virtual joystick state (pixel space relative to outer arena touch region)
+    // Floating virtual joystick state
     var joystickAnchor by remember { mutableStateOf<Offset?>(null) }
     var joystickKnob by remember { mutableStateOf<Offset?>(null) }
     val gestureTracker = remember { ArenaGestureTracker() }
 
+    // Record & auto-hide Wave 1 tutorial hint after 3 seconds (stops permanently after 3 showings)
+    LaunchedEffect(abilityHintVisible, sim) {
+        if (abilityHintVisible) {
+            if (!hintCountRecorded) {
+                hintCountRecorded = true
+                onAbilityHintShown()
+            }
+            delay(3000L)
+            abilityHintVisible = false
+        }
+    }
+
     LaunchedEffect(activeAbilityTooltip) {
         if (activeAbilityTooltip != null) {
-            delay(4500L)
+            delay(4000L)
             activeAbilityTooltip = null
         }
     }
 
     BackHandler {
-        if (sim.finishedSummary == null) {
-            isPaused = !isPaused
+        if (finishedSummaryState == null) {
+            if (showExitConfirm) {
+                showExitConfirm = false
+            } else {
+                isPaused = !isPaused
+            }
         }
     }
 
-    LaunchedEffect(isPaused) {
+    LaunchedEffect(sim, isPaused, showExitConfirm) {
         var lastNanos = 0L
         while (true) {
             withFrameNanos { frameTimeNanos ->
                 if (lastNanos == 0L) lastNanos = frameTimeNanos
                 val rawDt = (frameTimeNanos - lastNanos) / 1_000_000_000f
                 lastNanos = frameTimeNanos
-                if (!isPaused && sim.finishedSummary == null) {
+                if (!isPaused && !showExitConfirm && finishedSummaryState == null) {
                     sim.step(rawDt)
+                    sim.drainSounds().forEach { sound -> GameSoundEngine.play(sound) }
+                    if (sim.finishedSummary != null) {
+                        finishedSummaryState = sim.finishedSummary
+                    }
                     tickCounter++
                 }
             }
         }
     }
 
-    val summary = sim.finishedSummary
+    val summary = finishedSummaryState
     LaunchedEffect(summary) {
         if (summary != null && !reportedFinish) {
             reportedFinish = true
@@ -164,14 +205,34 @@ fun GameArenaScreen(
         }
     }
 
-    val showDashHint = {
-        activeAbilityTooltip =
-            "РЫВОК: сделайте два быстрых свайпа джойстиком в нужном направлении (работает внутри и за границами поля)."
+    val handleSelectDeckCard: (DeckCard) -> Unit = { card ->
+        inspectedSentryId = null
+        reclaimMode = false
+        GameSoundEngine.play(SoundEvent.UI_CLICK)
+        when (card) {
+            is DeckCard.SentryCard -> {
+                selectedItem = null
+                selectedSentry = if (selectedSentry == card.sentry) null else card.sentry
+            }
+            is DeckCard.ItemCard -> {
+                selectedSentry = null
+                when {
+                    card.item.isPassive -> {
+                        activeAbilityTooltip = "${card.titleRu} (Пассивно): ${card.roleRu}"
+                    }
+                    card.item == TacticalItemType.GATE_REPAIR_SEAL || card.item == TacticalItemType.WAR_HORN -> {
+                        selectedItem = null
+                        sim.tryUseTacticalItem(card.item)
+                    }
+                    else -> {
+                        selectedItem = if (selectedItem == card.item) null else card.item
+                    }
+                }
+            }
+        }
     }
-    val showNovaHint = {
-        activeAbilityTooltip =
-            "СВЕРХНОВА: при 100% заряда дважды быстро нажмите по полю джойстика (не конфликтует со свайпом)."
-    }
+
+    val placementActive = selectedSentry != null || selectedItem != null || reclaimMode
 
     BoxWithConstraints(
         modifier = Modifier
@@ -188,13 +249,10 @@ fun GameArenaScreen(
             var canvasRootPos by remember { mutableStateOf(Offset.Zero) }
             var canvasSizePx by remember { mutableStateOf(IntSize(1, 1)) }
 
-            // Outer Box spans the entire margin around the field so the joystick works outside grid borders too
             Box(
                 modifier = modifier
-                    .onGloballyPositioned { coords ->
-                        outerRootPos = coords.positionInRoot()
-                    }
-                    .pointerInput(selectedSentry, reclaimMode, isPaused) {
+                    .onGloballyPositioned { coords -> outerRootPos = coords.positionInRoot() }
+                    .pointerInput(selectedSentry, selectedItem, reclaimMode, isPaused, showExitConfirm) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = true)
                             val relToCanvas = down.position - (canvasRootPos - outerRootPos)
@@ -203,21 +261,29 @@ fun GameArenaScreen(
                             val normX = relToCanvas.x / cw
                             val normY = relToCanvas.y / ch
                             val insideCanvas = normX in 0f..1f && normY in 0f..1f
+                            val inLeftJoystickZone = normX < GATE_LINE_X
 
-                            if (selectedSentry != null || reclaimMode) {
+                            if ((selectedSentry != null || selectedItem != null || reclaimMode) && !inLeftJoystickZone) {
                                 inspectedSentryId = null
                                 if (insideCanvas) {
                                     val cell = sim.gridCellAt(normX, normY)
                                     if (cell != null) {
-                                        val placed = sim.tryPlaceOrReclaimSentry(
-                                            lane = cell.first,
-                                            col = cell.second,
-                                            selectedType = selectedSentry,
-                                            reclaimMode = reclaimMode
-                                        )
-                                        if (placed) {
-                                            selectedSentry = null
-                                            reclaimMode = false
+                                        val actItem = selectedItem
+                                        if (actItem != null) {
+                                            if (sim.tryUseTacticalItem(actItem, lane = cell.first, col = cell.second)) {
+                                                selectedItem = null
+                                            }
+                                        } else {
+                                            val placed = sim.tryPlaceOrReclaimSentry(
+                                                lane = cell.first,
+                                                col = cell.second,
+                                                selectedType = selectedSentry,
+                                                reclaimMode = reclaimMode
+                                            )
+                                            if (placed) {
+                                                selectedSentry = null
+                                                reclaimMode = false
+                                            }
                                         }
                                     }
                                 }
@@ -225,14 +291,14 @@ fun GameArenaScreen(
                                 return@awaitEachGesture
                             }
 
-                            if (insideCanvas && sim.tryCollectPowerUpAt(normX, normY)) {
+                            if (insideCanvas && !inLeftJoystickZone && sim.tryCollectPowerUpAt(normX, normY)) {
                                 gestureTracker.lastTapTimeNs = 0L
                                 gestureTracker.lastSwipeTimeNs = 0L
                                 down.consume()
                                 return@awaitEachGesture
                             }
 
-                            val tappedCell = if (insideCanvas) sim.gridCellAt(normX, normY) else null
+                            val tappedCell = if (insideCanvas && !inLeftJoystickZone) sim.gridCellAt(normX, normY) else null
                             val tappedSentry = tappedCell?.let { sim.sentryAt(it.first, it.second) }
 
                             val anchor = down.position
@@ -261,12 +327,12 @@ fun GameArenaScreen(
                                     sim.moveInputY = 0f
 
                                     val nowNs = System.nanoTime()
-                                    if (!swipeProcessedThisTouch && maxDragDist < tapMaxDistPx) {
-                                        // Strictly a tap — never chains with swipes
+                                    if (!swipeProcessedThisTouch && maxDragDist < tapMaxDistPx && !inLeftJoystickZone) {
                                         gestureTracker.lastSwipeTimeNs = 0L
                                         if (tappedSentry != null) {
                                             gestureTracker.lastTapTimeNs = 0L
                                             inspectedSentryId = if (inspectedSentryId == tappedSentry.id) null else tappedSentry.id
+                                            GameSoundEngine.play(SoundEvent.UI_CLICK)
                                         } else {
                                             inspectedSentryId = null
                                             val isDoubleTap =
@@ -281,7 +347,6 @@ fun GameArenaScreen(
                                             }
                                         }
                                     } else if (!swipeProcessedThisTouch) {
-                                        // Slow drag / movement: clear tap and swipe history
                                         gestureTracker.lastTapTimeNs = 0L
                                         gestureTracker.lastSwipeTimeNs = 0L
                                     }
@@ -307,7 +372,6 @@ fun GameArenaScreen(
                                     (nowNs - downTimeNs) <= swipeMaxDurationNs
                                 ) {
                                     swipeProcessedThisTouch = true
-                                    // Swipe never chains with taps
                                     gestureTracker.lastTapTimeNs = 0L
                                     val dirX = delta.x / dist
                                     val dirY = delta.y / dist
@@ -327,7 +391,12 @@ fun GameArenaScreen(
                             }
                         }
                     }
-                    .padding(horizontal = if (isLandscape) 6.dp else 8.dp, vertical = if (isLandscape) 4.dp else 4.dp),
+                    .padding(
+                        start = if (isLandscape) 18.dp else 14.dp,
+                        end = if (isLandscape) 6.dp else 8.dp,
+                        top = 4.dp,
+                        bottom = 4.dp
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 Box(
@@ -350,7 +419,7 @@ fun GameArenaScreen(
 
                         renderArena(
                             sim = sim,
-                            placementHighlighted = selectedSentry != null || reclaimMode,
+                            placementHighlighted = placementActive,
                             reclaimMode = reclaimMode,
                             inspectedSentryId = inspectedSentryId,
                             joystickAnchor = null,
@@ -360,12 +429,13 @@ fun GameArenaScreen(
                     }
 
                     // Placement prompt pill
-                    if (selectedSentry != null || reclaimMode) {
-                        val chosen = selectedSentry
+                    if (placementActive) {
+                        val chosenSentry = selectedSentry
+                        val chosenItem = selectedItem
                         Surface(
-                            color = ObsidianSurface.copy(alpha = 0.94f),
+                            color = ObsidianVoid.copy(alpha = 0.50f),
                             shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, if (reclaimMode) CrimsonEmber else MoltenAmber),
+                            border = BorderStroke(1.dp, (if (reclaimMode) CrimsonEmber else MoltenAmber).copy(alpha = 0.72f)),
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .padding(top = 8.dp, start = 12.dp, end = 12.dp)
@@ -376,14 +446,22 @@ fun GameArenaScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f, fill = false)) {
                                     Text(
-                                        text = if (reclaimMode) "Нажмите на стража, чтобы разобрать"
-                                        else "Поставить: ${chosen?.titleRu} (${chosen?.essenceCost} эсс.)",
+                                        text = when {
+                                            reclaimMode -> "Нажмите на стража, чтобы разобрать"
+                                            chosenItem != null -> "Применить: ${chosenItem.titleRu} (${chosenItem.essenceCost} эсс.)"
+                                            else -> "Поставить: ${chosenSentry?.titleRu} (${chosenSentry?.essenceCost} эсс.)"
+                                        },
                                         style = MaterialTheme.typography.labelLarge,
                                         color = ParchmentIvory
                                     )
-                                    if (chosen != null && !reclaimMode) {
+                                    val sub = when {
+                                        chosenItem != null && !reclaimMode -> chosenItem.roleRu
+                                        chosenSentry != null && !reclaimMode -> chosenSentry.roleRu
+                                        else -> null
+                                    }
+                                    if (sub != null) {
                                         Text(
-                                            text = chosen.roleRu,
+                                            text = sub,
                                             style = MaterialTheme.typography.labelSmall,
                                             color = SpectralCyan,
                                             maxLines = 2,
@@ -400,6 +478,7 @@ fun GameArenaScreen(
                                         .size(18.dp)
                                         .clickable {
                                             selectedSentry = null
+                                            selectedItem = null
                                             reclaimMode = false
                                         }
                                 )
@@ -408,22 +487,17 @@ fun GameArenaScreen(
                     }
 
                     // Active Power-Up Buff Timers strip
-                    if (sim.rapidFireTimer > 0f || sim.powerSurgeTimer > 0f || sim.chronoSurgeTimer > 0f) {
+                    if (sim.rapidFireTimer > 0f || sim.powerSurgeTimer > 0f || sim.chronoSurgeTimer > 0f || sim.warHornTimer > 0f) {
                         Row(
                             modifier = Modifier
                                 .align(Alignment.TopStart)
                                 .padding(start = 8.dp, top = 8.dp),
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
-                            if (sim.rapidFireTimer > 0f) {
-                                ActiveBuffBadge("x2 СКОР ${sim.rapidFireTimer.toInt() + 1}с", MoltenAmber)
-                            }
-                            if (sim.powerSurgeTimer > 0f) {
-                                ActiveBuffBadge("+75% УРОН ${sim.powerSurgeTimer.toInt() + 1}с", CrimsonEmber)
-                            }
-                            if (sim.chronoSurgeTimer > 0f) {
-                                ActiveBuffBadge("x2 ХРОНО ${sim.chronoSurgeTimer.toInt() + 1}с", SpectralCyan)
-                            }
+                            if (sim.rapidFireTimer > 0f) ActiveBuffBadge("x2 СКОР ${sim.rapidFireTimer.toInt() + 1}с", MoltenAmber)
+                            if (sim.powerSurgeTimer > 0f) ActiveBuffBadge("+75% УРОН ${sim.powerSurgeTimer.toInt() + 1}с", CrimsonEmber)
+                            if (sim.chronoSurgeTimer > 0f) ActiveBuffBadge("x2 ХРОНО ${sim.chronoSurgeTimer.toInt() + 1}с", SpectralCyan)
+                            if (sim.warHornTimer > 0f) ActiveBuffBadge("ГОРН +55% ${sim.warHornTimer.toInt() + 1}с", JadeSoul)
                         }
                     }
 
@@ -435,10 +509,10 @@ fun GameArenaScreen(
                             border = BorderStroke(1.dp, CrimsonEmber),
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
-                                .padding(top = if (selectedSentry != null || reclaimMode) 56.dp else 8.dp)
+                                .padding(top = if (placementActive) 56.dp else 8.dp)
                         ) {
                             Text(
-                                text = "ХРАНИТЕЛЬ ПАЛ • ВОЗРОЖДЕНИЕ ${sim.playerRespawnTimer.toInt() + 1}с • ВРАГИ +50%",
+                                text = "ХРАНИТЕЛЬ ПАЛ • ВОЗР. ${sim.playerRespawnTimer.toInt() + 1}с • ВРАГИ +50%",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = ParchmentIvory,
@@ -447,19 +521,19 @@ fun GameArenaScreen(
                         }
                     }
 
-                    // Active Final Boss HP Bar
-                    val activeBoss = sim.activeBoss()
-                    if (activeBoss != null) {
+                    // Active Final Boss HP Bar (tracks splitting phases too!)
+                    val bosses = sim.activeBosses()
+                    if (bosses.isNotEmpty()) {
                         BossHealthBanner(
                             bossTitle = sector.bossTitleRu,
-                            boss = activeBoss,
+                            activeBosses = bosses,
                             compact = isLandscape,
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .padding(
                                     top = when {
                                         sim.isWardenDead -> 36.dp
-                                        selectedSentry != null || reclaimMode -> 56.dp
+                                        placementActive -> 56.dp
                                         else -> 6.dp
                                     }
                                 )
@@ -474,19 +548,15 @@ fun GameArenaScreen(
                         modifier = Modifier.align(Alignment.Center)
                     ) {
                         Surface(
-                            color = ObsidianVoid.copy(alpha = 0.88f),
+                            color = ObsidianVoid.copy(alpha = 0.52f),
                             shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.5.dp, MoltenAmber)
+                            border = BorderStroke(1.5.dp, MoltenAmber.copy(alpha = 0.72f))
                         ) {
                             Column(
                                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Text(
-                                    text = "ВОЛНА ${sim.currentWave} / ${sector.wavesCount}",
-                                    style = MaterialTheme.typography.headlineLarge,
-                                    color = MoltenAmber
-                                )
+                                Text("ВОЛНА ${sim.currentWave} / ${sector.wavesCount}", style = MaterialTheme.typography.headlineLarge, color = MoltenAmber)
                                 Text(
                                     text = when {
                                         sim.currentWave == sector.wavesCount -> "ФИНАЛЬНЫЙ ШТУРМ — ${sector.bossTitleRu.uppercase()}"
@@ -500,15 +570,20 @@ fun GameArenaScreen(
                         }
                     }
 
-                    // First-Time Wave 1 Ability Gesture Hint
-                    if (abilityHintVisible && sim.currentWave == 1 && !isPaused && summary == null && inspectedSentryId == null) {
+                    // Auto-Dismissing Wave 1 Hint (3 seconds, shown max 3 expeditions)
+                    AnimatedVisibility(
+                        visible = abilityHintVisible && sim.currentWave == 1 && !isPaused && summary == null && inspectedSentryId == null,
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
                         Surface(
-                            color = ObsidianSurface.copy(alpha = 0.95f),
+                            color = ObsidianVoid.copy(alpha = 0.48f),
                             shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.5.dp, SpectralCyan.copy(alpha = 0.8f)),
+                            border = BorderStroke(1.dp, SpectralCyan.copy(alpha = 0.55f)),
                             modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(horizontal = 12.dp, vertical = 8.dp)
                                 .widthIn(max = 460.dp)
                                 .fillMaxWidth()
                                 .testTag("wave1_ability_hint_card")
@@ -518,32 +593,19 @@ fun GameArenaScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.AutoAwesome,
-                                    contentDescription = null,
-                                    tint = SpectralCyan,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                                Icon(Icons.Filled.AutoAwesome, contentDescription = null, tint = SpectralCyan, modifier = Modifier.size(20.dp))
                                 Column(modifier = Modifier.weight(1f)) {
+                                    Text("УПРАВЛЕНИЕ СПОСОБНОСТЯМИ", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MoltenAmber)
                                     Text(
-                                        text = "УПРАВЛЕНИЕ СПОСОБНОСТЯМИ",
+                                        text = "• Рывок: два быстрых свайпа.\n• Сверхнова: двойное нажатие по полю.\n• Удерживайте любую башню или навык для описания.",
                                         style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MoltenAmber
-                                    )
-                                    Text(
-                                        text = "• Рывок: два быстрых свайпа джойстиком.\n• Сверхнова: двойное нажатие по полю (при 100%).\n• Удерживайте таймеры «Рывок» / «Сверхнова» для справки.",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = ParchmentIvory
+                                        color = ParchmentIvory.copy(alpha = 0.92f)
                                     )
                                 }
                                 Button(
-                                    onClick = {
-                                        abilityHintVisible = false
-                                        onDismissAbilityHint()
-                                    },
+                                    onClick = { abilityHintVisible = false },
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = SpectralCyan,
+                                        containerColor = SpectralCyan.copy(alpha = 0.78f),
                                         contentColor = ObsidianVoid
                                     ),
                                     shape = RoundedCornerShape(8.dp),
@@ -555,17 +617,17 @@ fun GameArenaScreen(
                         }
                     }
 
-                    // Floating Long-Press Ability Tooltip
+                    // Floating Long-Press Card/Item/Ability Tooltip
                     val tooltip = activeAbilityTooltip
                     if (tooltip != null) {
                         Surface(
-                            color = ObsidianVoid.copy(alpha = 0.94f),
+                            color = ObsidianVoid.copy(alpha = 0.50f),
                             shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.5.dp, ChronoViolet),
+                            border = BorderStroke(1.dp, ChronoViolet.copy(alpha = 0.65f)),
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .padding(horizontal = 12.dp, vertical = 10.dp)
-                                .widthIn(max = 420.dp)
+                                .widthIn(max = 440.dp)
                                 .clickable { activeAbilityTooltip = null }
                                 .testTag("ability_longpress_tooltip")
                         ) {
@@ -573,35 +635,23 @@ fun GameArenaScreen(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = tooltip,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = ParchmentIvory,
-                                    modifier = Modifier.weight(1f)
-                                )
+                                Text(tooltip, style = MaterialTheme.typography.labelSmall, color = ParchmentIvory.copy(alpha = 0.95f), modifier = Modifier.weight(1f))
                                 Spacer(Modifier.width(8.dp))
-                                Icon(
-                                    imageVector = Icons.Filled.Close,
-                                    contentDescription = "Закрыть подсказку",
-                                    tint = MistGray,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                Icon(Icons.Filled.Close, contentDescription = "Закрыть подсказку", tint = MistGray, modifier = Modifier.size(16.dp))
                             }
                         }
                     }
 
                     // Sentry Upgrade Floating Card
                     val inspectedSentry = inspectedSentryId?.let { sim.sentryById(it) }
-                    if (inspectedSentry != null && selectedSentry == null && !reclaimMode) {
+                    if (inspectedSentry != null && !placementActive) {
                         SentryUpgradeCard(
                             tick = tickCounter,
                             sim = sim,
                             sentry = inspectedSentry,
                             onUpgrade = { sim.upgradeSentry(inspectedSentry.id) },
                             onReclaim = {
-                                if (sim.reclaimSentryById(inspectedSentry.id)) {
-                                    inspectedSentryId = null
-                                }
+                                if (sim.reclaimSentryById(inspectedSentry.id)) inspectedSentryId = null
                             },
                             onClose = { inspectedSentryId = null },
                             modifier = Modifier
@@ -611,28 +661,15 @@ fun GameArenaScreen(
                     }
                 }
 
-                // Floating Virtual Joystick Overlay (draws accurately even in margins outside the grid!)
+                // Floating Virtual Joystick Overlay
                 if (joystickAnchor != null && joystickKnob != null) {
                     Canvas(modifier = Modifier.fillMaxSize()) {
                         val anchor = joystickAnchor
                         val knob = joystickKnob
                         if (anchor != null && knob != null) {
-                            drawCircle(
-                                color = ParchmentIvory.copy(alpha = 0.14f),
-                                radius = 95f,
-                                center = anchor
-                            )
-                            drawCircle(
-                                color = SpectralCyan.copy(alpha = 0.45f),
-                                radius = 95f,
-                                center = anchor,
-                                style = Stroke(width = 2.5f)
-                            )
-                            drawCircle(
-                                color = MoltenAmber.copy(alpha = 0.85f),
-                                radius = 34f,
-                                center = knob
-                            )
+                            drawCircle(color = ParchmentIvory.copy(alpha = 0.14f), radius = 95f, center = anchor)
+                            drawCircle(color = SpectralCyan.copy(alpha = 0.45f), radius = 95f, center = anchor, style = Stroke(width = 2.5f))
+                            drawCircle(color = MoltenAmber.copy(alpha = 0.85f), radius = 34f, center = knob)
                         }
                     }
                 }
@@ -640,150 +677,185 @@ fun GameArenaScreen(
         }
 
         if (isLandscape) {
-            // LANDSCAPE: Full-height large arena on left/center + all controls vertically on the right side
             Row(modifier = Modifier.fillMaxSize()) {
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                ) {
+                Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
                     TopCombatHud(
                         tick = tickCounter,
                         sim = sim,
                         doubleSpeed = doubleSpeedState,
+                        soundEnabled = soundEnabled,
                         isLandscape = true,
                         onToggleSpeed = {
                             doubleSpeedState = !doubleSpeedState
                             sim.doubleSpeedEnabled = doubleSpeedState
+                            GameSoundEngine.play(SoundEvent.UI_CLICK)
                         },
-                        onPauseClick = { isPaused = true }
+                        onToggleSound = onToggleSound,
+                        onPauseClick = {
+                            GameSoundEngine.play(SoundEvent.UI_CLICK)
+                            isPaused = true
+                        },
+                        onExitMenuClick = {
+                            GameSoundEngine.play(SoundEvent.UI_CLICK)
+                            showExitConfirm = true
+                        }
                     )
-                    ArenaPlayfieldContainer(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth()
-                    )
+                    ArenaPlayfieldContainer(modifier = Modifier.weight(1f).fillMaxWidth())
                 }
 
                 RightVerticalTacticalDock(
                     tick = tickCounter,
                     sim = sim,
+                    deckCardIds = deckCardIds,
                     autoFire = autoFireState,
                     selectedSentry = selectedSentry,
+                    selectedItem = selectedItem,
                     reclaimMode = reclaimMode,
-                    onSelectSentry = { type ->
-                        inspectedSentryId = null
-                        reclaimMode = false
-                        selectedSentry = if (selectedSentry == type) null else type
-                    },
+                    onSelectCard = handleSelectDeckCard,
                     onToggleReclaim = {
                         inspectedSentryId = null
                         selectedSentry = null
+                        selectedItem = null
                         reclaimMode = !reclaimMode
+                        GameSoundEngine.play(SoundEvent.UI_CLICK)
                     },
                     onAttack = { sim.triggerPrimaryAttack() },
                     onSetAutoFire = { enabled ->
                         autoFireState = enabled
                         sim.autoFireEnabled = enabled
+                        GameSoundEngine.play(SoundEvent.UI_CLICK)
                     },
                     onToggleChrono = { sim.toggleChrono() },
-                    onShowDashHint = showDashHint,
-                    onShowNovaHint = showNovaHint
+                    onShowTooltip = { msg -> activeAbilityTooltip = msg }
                 )
             }
         } else {
-            // PORTRAIT: Top HUD + Arena + Bottom Dock
             Column(modifier = Modifier.fillMaxSize()) {
                 TopCombatHud(
                     tick = tickCounter,
                     sim = sim,
                     doubleSpeed = doubleSpeedState,
+                    soundEnabled = soundEnabled,
                     isLandscape = false,
                     onToggleSpeed = {
                         doubleSpeedState = !doubleSpeedState
                         sim.doubleSpeedEnabled = doubleSpeedState
+                        GameSoundEngine.play(SoundEvent.UI_CLICK)
                     },
-                    onPauseClick = { isPaused = true }
+                    onToggleSound = onToggleSound,
+                    onPauseClick = {
+                        GameSoundEngine.play(SoundEvent.UI_CLICK)
+                        isPaused = true
+                    },
+                    onExitMenuClick = {
+                        GameSoundEngine.play(SoundEvent.UI_CLICK)
+                        showExitConfirm = true
+                    }
                 )
 
-                ArenaPlayfieldContainer(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                )
+                ArenaPlayfieldContainer(modifier = Modifier.weight(1f).fillMaxWidth())
 
                 BottomTacticalDock(
                     tick = tickCounter,
                     sim = sim,
+                    deckCardIds = deckCardIds,
                     autoFire = autoFireState,
                     selectedSentry = selectedSentry,
+                    selectedItem = selectedItem,
                     reclaimMode = reclaimMode,
-                    onSelectSentry = { type ->
-                        inspectedSentryId = null
-                        reclaimMode = false
-                        selectedSentry = if (selectedSentry == type) null else type
-                    },
+                    onSelectCard = handleSelectDeckCard,
                     onToggleReclaim = {
                         inspectedSentryId = null
                         selectedSentry = null
+                        selectedItem = null
                         reclaimMode = !reclaimMode
+                        GameSoundEngine.play(SoundEvent.UI_CLICK)
                     },
                     onAttack = { sim.triggerPrimaryAttack() },
                     onSetAutoFire = { enabled ->
                         autoFireState = enabled
                         sim.autoFireEnabled = enabled
+                        GameSoundEngine.play(SoundEvent.UI_CLICK)
                     },
                     onToggleChrono = { sim.toggleChrono() },
-                    onShowDashHint = showDashHint,
-                    onShowNovaHint = showNovaHint
+                    onShowTooltip = { msg -> activeAbilityTooltip = msg }
                 )
             }
         }
 
-        // PAUSE OVERLAY
-        if (isPaused && summary == null) {
+        // DIRECT EXIT CONFIRM OVERLAY (accessible via Home button in both Portrait & Landscape!)
+        if (showExitConfirm && summary == null) {
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(ObsidianVoid.copy(alpha = 0.82f)),
+                modifier = Modifier.fillMaxSize().background(ObsidianVoid.copy(alpha = 0.84f)),
                 contentAlignment = Alignment.Center
             ) {
                 Surface(
                     color = CharcoalStone,
                     shape = RoundedCornerShape(20.dp),
                     border = BorderStroke(1.5.dp, BorderRune),
-                    modifier = Modifier
-                        .padding(24.dp)
-                        .widthIn(max = 380.dp)
-                        .fillMaxWidth()
+                    modifier = Modifier.padding(16.dp).widthIn(max = 380.dp).fillMaxWidth()
                 ) {
                     Column(
-                        modifier = Modifier.padding(24.dp),
+                        modifier = Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Text(
-                            text = "ПАУЗА",
-                            style = MaterialTheme.typography.headlineLarge,
-                            color = MoltenAmber
-                        )
+                        Text("ВЫЙТИ В МЕНЮ?", style = MaterialTheme.typography.headlineSmall, color = MoltenAmber)
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "${sector.nameRu} • Волна ${sim.currentWave}/${sector.wavesCount}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MistGray
+                            text = "Текущий прогресс волны ${sim.currentWave}/${sector.wavesCount} будет прерван.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MistGray,
+                            textAlign = TextAlign.Center
                         )
-                        Spacer(Modifier.height(20.dp))
+                        Spacer(Modifier.height(14.dp))
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedButton(
+                                onClick = { showExitConfirm = false },
+                                border = BorderStroke(1.dp, BorderRune),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f).height(46.dp)
+                            ) {
+                                Text("НАЗАД", color = ParchmentIvory)
+                            }
+                            Button(
+                                onClick = onAbandonRun,
+                                colors = ButtonDefaults.buttonColors(containerColor = CrimsonEmber, contentColor = ParchmentIvory),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f).height(46.dp).testTag("confirm_exit_menu_button")
+                            ) {
+                                Text("В МЕНЮ", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // PAUSE OVERLAY (Scrollable so Landscape never clips!)
+        if (isPaused && summary == null && !showExitConfirm) {
+            Box(
+                modifier = Modifier.fillMaxSize().background(ObsidianVoid.copy(alpha = 0.82f)),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    color = CharcoalStone,
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.5.dp, BorderRune),
+                    modifier = Modifier.padding(16.dp).widthIn(max = 380.dp).fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.verticalScroll(rememberScrollState()).padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text("ПАУЗА", style = MaterialTheme.typography.headlineLarge, color = MoltenAmber)
+                        Spacer(Modifier.height(4.dp))
+                        Text("${sector.nameRu} • Волна ${sim.currentWave}/${sector.wavesCount}", style = MaterialTheme.typography.bodyMedium, color = MistGray)
+                        Spacer(Modifier.height(16.dp))
                         Button(
                             onClick = { isPaused = false },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MoltenAmber,
-                                contentColor = ObsidianVoid
-                            ),
+                            colors = ButtonDefaults.buttonColors(containerColor = MoltenAmber, contentColor = ObsidianVoid),
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(50.dp)
-                                .testTag("resume_battle_button")
+                            modifier = Modifier.fillMaxWidth().height(48.dp).testTag("resume_battle_button")
                         ) {
                             Icon(Icons.Filled.PlayArrow, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
@@ -795,122 +867,173 @@ fun GameArenaScreen(
                             border = BorderStroke(1.dp, CrimsonEmber),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonEmber),
                             shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("abandon_battle_button")
+                            modifier = Modifier.fillMaxWidth().height(46.dp).testTag("abandon_battle_button")
                         ) {
-                            Text("ВЕРНУТЬСЯ В ЦИТАДЕЛЬ")
+                            Icon(Icons.Filled.Home, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("ВЫЙТИ В МЕНЮ (ЦИТАДЕЛЬ)")
                         }
                     }
                 }
             }
         }
 
-        // VICTORY / DEFEAT SUMMARY OVERLAY
+        // VICTORY / DEFEAT SUMMARY OVERLAY (Guaranteed visible + scrollable + adaptive Landscape!)
         if (summary != null) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(ObsidianVoid.copy(alpha = 0.90f)),
+                    .background(ObsidianVoid.copy(alpha = 0.92f))
+                    .testTag("battle_summary_overlay"),
                 contentAlignment = Alignment.Center
             ) {
                 Surface(
                     color = CharcoalStone,
                     shape = RoundedCornerShape(22.dp),
-                    border = BorderStroke(
-                        2.dp,
-                        if (summary.victory) MoltenAmber else CrimsonEmber
-                    ),
+                    border = BorderStroke(2.dp, if (summary.victory) MoltenAmber else CrimsonEmber),
                     modifier = Modifier
-                        .padding(16.dp)
-                        .widthIn(max = 440.dp)
+                        .padding(14.dp)
+                        .widthIn(max = if (isLandscape) 640.dp else 440.dp)
                         .fillMaxWidth()
                 ) {
-                    Column(
-                        modifier = Modifier.padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
-                    ) {
-                        Surface(
-                            color = (if (summary.victory) JadeSoul else CrimsonEmber).copy(alpha = 0.16f),
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(
-                                1.dp,
-                                if (summary.victory) JadeSoul.copy(alpha = 0.6f) else CrimsonEmber.copy(alpha = 0.6f)
-                            )
-                        ) {
-                            Text(
-                                text = when {
-                                    summary.victory && summary.bossDefeated -> "БОСС ПОВЕРЖЕН: ${sector.bossTitleRu.uppercase()}"
-                                    summary.victory -> "РУБЕЖ ЗАЧИЩЕН"
-                                    else -> "ОБОРОНА ПРОРВАНА"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.Bold,
-                                color = if (summary.victory) JadeSoul else CrimsonEmber,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                            )
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = if (summary.victory) "ПОБЕДА!" else "ПОРАЖЕНИЕ",
-                            style = MaterialTheme.typography.displayMedium,
-                            color = if (summary.victory) MoltenAmber else CrimsonEmber,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = "${sector.nameRu} (${sector.difficultyLabelRu}) • ${summary.locationName.ifBlank { sim.arenaTheme.titleRu }}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MistGray,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(Modifier.height(14.dp))
-
+                    if (isLandscape) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            SummaryStatBox("НАГРАДА (ОСКОЛКИ)", "+${summary.shardsEarned}", JadeSoul, Modifier.weight(1f))
-                            SummaryStatBox("ВРЕМЯ", formatBattleDuration(summary.durationSec), SpectralCyan, Modifier.weight(1f))
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            SummaryStatBox("СЧЁТ (x${sector.rewardMultiplier})", "${summary.score}", MoltenAmber, Modifier.weight(1f))
-                            SummaryStatBox("УБИТО ВРАГОВ", "${summary.kills} (Хроно: ${summary.chronoKills})", ParchmentIvory, Modifier.weight(1f))
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            SummaryStatBox("ВОЛНА", "${summary.waveReached}/${sector.wavesCount}", ParchmentIvory, Modifier.weight(1f))
-                            SummaryStatBox("БАШЕН ПОСТРОЕНО", "${summary.sentriesBuilt}", ChronoViolet, Modifier.weight(1f))
-                        }
-
-                        Spacer(Modifier.height(18.dp))
-                        Button(
-                            onClick = onAbandonRun,
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (summary.victory) MoltenAmber else ParchmentIvory,
-                                contentColor = ObsidianVoid
-                            ),
-                            shape = RoundedCornerShape(12.dp),
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .testTag("finish_return_citadel_button")
+                                .verticalScroll(rememberScrollState())
+                                .padding(18.dp),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Icon(Icons.Filled.Home, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text("В ЦИТАДЕЛЬ (ДОМОЙ)", fontWeight = FontWeight.Bold)
+                            Column(
+                                modifier = Modifier.weight(0.95f),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                SummaryHeaderAndReward(summary = summary, sector = sector, simThemeTitle = sim.arenaTheme.titleRu)
+                                Spacer(Modifier.height(12.dp))
+                                Button(
+                                    onClick = onAbandonRun,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = if (summary.victory) MoltenAmber else ParchmentIvory,
+                                        contentColor = ObsidianVoid
+                                    ),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.fillMaxWidth().height(48.dp).testTag("finish_return_citadel_button")
+                                ) {
+                                    Icon(Icons.Filled.Home, contentDescription = null)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text("В ЦИТАДЕЛЬ (МЕНЮ)", fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            Column(
+                                modifier = Modifier.weight(1.05f),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                SummaryStatsGrid(summary = summary, sector = sector)
+                            }
+                        }
+                    } else {
+                        Column(
+                            modifier = Modifier
+                                .verticalScroll(rememberScrollState())
+                                .padding(18.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            SummaryHeaderAndReward(summary = summary, sector = sector, simThemeTitle = sim.arenaTheme.titleRu)
+                            Spacer(Modifier.height(12.dp))
+                            SummaryStatsGrid(summary = summary, sector = sector)
+                            Spacer(Modifier.height(16.dp))
+                            Button(
+                                onClick = onAbandonRun,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = if (summary.victory) MoltenAmber else ParchmentIvory,
+                                    contentColor = ObsidianVoid
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth().height(50.dp).testTag("finish_return_citadel_button")
+                            ) {
+                                Icon(Icons.Filled.Home, contentDescription = null)
+                                Spacer(Modifier.width(8.dp))
+                                Text("В ЦИТАДЕЛЬ (МЕНЮ)", fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SummaryHeaderAndReward(
+    summary: RunSummary,
+    sector: SectorConfig,
+    simThemeTitle: String
+) {
+    Surface(
+        color = (if (summary.victory) JadeSoul else CrimsonEmber).copy(alpha = 0.16f),
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(1.dp, if (summary.victory) JadeSoul.copy(alpha = 0.6f) else CrimsonEmber.copy(alpha = 0.6f))
+    ) {
+        Text(
+            text = when {
+                summary.victory && summary.bossDefeated -> "БОСС ПОВЕРЖЕН: ${sector.bossTitleRu.uppercase()}"
+                summary.victory -> "РУБЕЖ ЗАЧИЩЕН"
+                else -> "ОБОРОНА ПРОРВАНА"
+            },
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = if (summary.victory) JadeSoul else CrimsonEmber,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+        )
+    }
+    Spacer(Modifier.height(6.dp))
+    Text(
+        text = if (summary.victory) "ПОБЕДА!" else "ПОРАЖЕНИЕ",
+        style = MaterialTheme.typography.displaySmall,
+        fontWeight = FontWeight.Bold,
+        color = if (summary.victory) MoltenAmber else CrimsonEmber,
+        textAlign = TextAlign.Center
+    )
+    Spacer(Modifier.height(2.dp))
+    Text(
+        text = "${sector.nameRu} (${sector.difficultyLabelRu}) • ${summary.locationName.ifBlank { simThemeTitle }}",
+        style = MaterialTheme.typography.bodySmall,
+        color = MistGray,
+        textAlign = TextAlign.Center
+    )
+    if (summary.victory && sector.unlockRewardSummaryRu.isNotBlank()) {
+        Spacer(Modifier.height(8.dp))
+        Surface(
+            color = SpectralCyan.copy(alpha = 0.16f),
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, SpectralCyan.copy(alpha = 0.7f))
+        ) {
+            Text(
+                text = sector.unlockRewardSummaryRu,
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = SpectralCyan,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+            )
+        }
+    }
+}
+
+@Composable
+private fun SummaryStatsGrid(summary: RunSummary, sector: SectorConfig) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SummaryStatBox("НАГРАДА (ОСКОЛКИ)", "+${summary.shardsEarned}", JadeSoul, Modifier.weight(1f))
+        SummaryStatBox("ВРЕМЯ", formatBattleDuration(summary.durationSec), SpectralCyan, Modifier.weight(1f))
+    }
+    Spacer(Modifier.height(6.dp))
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SummaryStatBox("СЧЁТ (x${sector.rewardMultiplier})", "${summary.score}", MoltenAmber, Modifier.weight(1f))
+        SummaryStatBox("УБИТО ВРАГОВ", "${summary.kills} (Хроно: ${summary.chronoKills})", ParchmentIvory, Modifier.weight(1f))
+    }
+    Spacer(Modifier.height(6.dp))
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        SummaryStatBox("ВОЛНА", "${summary.waveReached}/${sector.wavesCount}", ParchmentIvory, Modifier.weight(1f))
+        SummaryStatBox("БАШЕН ПОСТРОЕНО", "${summary.sentriesBuilt}", ChronoViolet, Modifier.weight(1f))
     }
 }
