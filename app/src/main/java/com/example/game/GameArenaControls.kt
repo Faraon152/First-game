@@ -1,6 +1,8 @@
 package com.example.game
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -214,8 +216,13 @@ internal fun BossHealthBanner(
                 )
             }
             Spacer(Modifier.height(3.dp))
+            val animatedBossHp by animateFloatAsState(
+                targetValue = (totalHp / totalMax).coerceIn(0f, 1f),
+                animationSpec = tween(durationMillis = 150),
+                label = "bossHpBar"
+            )
             LinearProgressIndicator(
-                progress = { (totalHp / totalMax).coerceIn(0f, 1f) },
+                progress = { animatedBossHp },
                 color = CrimsonEmber,
                 trackColor = AshSlate,
                 modifier = Modifier
@@ -497,6 +504,11 @@ private fun HudBar(
     compact: Boolean,
     modifier: Modifier = Modifier
 ) {
+    val animatedProgress by animateFloatAsState(
+        targetValue = progress.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 150),
+        label = "hudBar_$color"
+    )
     Column(modifier = modifier) {
         Text(
             text = label,
@@ -508,7 +520,7 @@ private fun HudBar(
         )
         Spacer(Modifier.height(if (compact) 1.dp else 2.dp))
         LinearProgressIndicator(
-            progress = { progress },
+            progress = { animatedProgress },
             color = color,
             trackColor = AshSlate,
             modifier = Modifier

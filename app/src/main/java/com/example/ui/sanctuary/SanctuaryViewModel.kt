@@ -17,11 +17,14 @@ import com.example.data.MAX_DECK_SIZE
 import com.example.data.STORY_STAGES
 import com.example.data.SectorConfig
 import com.example.data.SentrySkin
+import com.example.data.ShopItemId
+import com.example.data.ShopPersistenceState
 import com.example.data.SkillNodeDef
 import com.example.data.SkillTreeCodec
 import com.example.data.StoryDeckPersistenceState
 import com.example.data.WardenAvatarState
 import com.example.data.WardenProfile
+import com.example.data.isShopUnlocked
 import com.example.game.RunSummary
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -45,7 +48,11 @@ data class ActiveBattleSession(
     val profileSnapshot: WardenProfile,
     val sentrySkin: SentrySkin = SentrySkin.RUNIC,
     val skillRanks: Map<String, Int> = emptyMap(),
-    val deckCardIds: List<String> = emptyList()
+    val deckCardIds: List<String> = emptyList(),
+    val shopState: ShopPersistenceState = ShopPersistenceState(),
+    val activeSupplies: List<ShopItemId> = emptyList(),
+    val storySpeakerRu: String? = null,
+    val storyDialogueRu: String? = null
 )
 
 class SanctuaryViewModel(
@@ -58,7 +65,9 @@ class SanctuaryViewModel(
     initialAvatar: WardenAvatarState = WardenAvatarState(),
     private val onAvatarPresetSelected: (AvatarPreset) -> WardenAvatarState = { WardenAvatarState(preset = it) },
     initialStoryDeck: StoryDeckPersistenceState = StoryDeckPersistenceState(),
-    private val onStoryDeckPersisted: (StoryDeckPersistenceState) -> Unit = {}
+    private val onStoryDeckPersisted: (StoryDeckPersistenceState) -> Unit = {},
+    initialShopState: ShopPersistenceState = ShopPersistenceState(),
+    private val onShopStatePersisted: (ShopPersistenceState) -> Unit = {}
 ) : ViewModel() {
 
     val isCloudBacked: Boolean = repository.isCloudBacked
@@ -111,6 +120,9 @@ class SanctuaryViewModel(
 
     private val _storyDeckState = MutableStateFlow(initialStoryDeck)
     val storyDeckState: StateFlow<StoryDeckPersistenceState> = _storyDeckState.asStateFlow()
+
+    private val _shopState = MutableStateFlow(initialShopState)
+    val shopState: StateFlow<ShopPersistenceState> = _shopState.asStateFlow()
 
     private val _activeBattle = MutableStateFlow<ActiveBattleSession?>(null)
     val activeBattle: StateFlow<ActiveBattleSession?> = _activeBattle.asStateFlow()
@@ -197,9 +209,13 @@ class SanctuaryViewModel(
         val sd = _storyDeckState.value
         val sector: SectorConfig
         val deckIds: List<String>
+        var speaker: String? = null
+        var dialogue: String? = null
         if (sd.mode == GameMode.STORY) {
             val stage = STORY_STAGES.firstOrNull { it.stageNumber == sd.selectedStoryStage } ?: STORY_STAGES.first()
             sector = stage.sector
+            speaker = "${stage.storyChapterRu} • ${stage.storySpeakerRu}"
+            dialogue = stage.storyDialogueRu
             val unlocked = DeckCodec.unlockedStoryCardIds(sd.completedStoryStages)
             deckIds = DeckCodec.normalizeDeck(sd.storyDeckIds, unlocked)
         } else {
@@ -207,14 +223,47 @@ class SanctuaryViewModel(
             val allIds = ALL_DECK_CARDS.map { it.id }.toSet()
             deckIds = DeckCodec.normalizeDeck(sd.wavesDeckIds, allIds)
         }
+
+        val currentShop = _shopState.value
+        val (nextShopState, consumedSupplies) = if (isShopUnlocked(sd.completedStoryStages)) {
+            currentShop.consumeBattleSupplies()
+        } else {
+            currentShop to emptyList()
+        }
+        if (consumedSupplies.isNotEmpty()) {
+            _shopState.value = nextShopState
+            onShopStatePersisted(nextShopState)
+        }
+
         GameSoundEngine.play(SoundEvent.WAVE_START)
         _activeBattle.value = ActiveBattleSession(
             sector = sector,
             profileSnapshot = profile,
             sentrySkin = _selectedSkin.value,
             skillRanks = _skillRanks.value,
-            deckCardIds = deckIds
+            deckCardIds = deckIds,
+            shopState = nextShopState,
+            activeSupplies = consumedSupplies,
+            storySpeakerRu = speaker,
+            storyDialogueRu = dialogue
         )
+    }
+
+    fun purchaseShopItem(item: ShopItemId, currentProfile: WardenProfile) {
+        if (!isShopUnlocked(_storyDeckState.value.completedStoryStages)) return
+        val current = _shopState.value
+        val cost = current.costForNextPurchase(item) ?: return
+        if (currentProfile.ashShards < cost) return
+
+        viewModelScope.launch {
+            repository.spendShards(cost, currentProfile)
+                .onSuccess {
+                    val updated = _shopState.value.withPurchased(item)
+                    _shopState.value = updated
+                    onShopStatePersisted(updated)
+                    GameSoundEngine.play(SoundEvent.SHOP_BUY)
+                }
+        }
     }
 
     fun endBattle() {

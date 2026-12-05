@@ -23,10 +23,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -73,6 +71,9 @@ import com.example.data.DeckCard
 import com.example.data.SectorConfig
 import com.example.data.SentrySkin
 import com.example.data.SentryType
+import com.example.data.ShopItemId
+import com.example.data.ShopPersistenceState
+import com.example.data.StoryStageMechanic
 import com.example.data.TacticalItemType
 import com.example.data.WardenProfile
 import com.example.ui.theme.BorderRune
@@ -104,6 +105,10 @@ fun GameArenaScreen(
     sentrySkin: SentrySkin = SentrySkin.RUNIC,
     skillRanks: Map<String, Int> = emptyMap(),
     deckCardIds: List<String> = DEFAULT_WAVES_DECK_IDS,
+    shopState: ShopPersistenceState = ShopPersistenceState(),
+    activeSupplies: List<ShopItemId> = emptyList(),
+    storySpeakerRu: String? = null,
+    storyDialogueRu: String? = null,
     soundEnabled: Boolean = true,
     onToggleSound: () -> Unit = {},
     showAbilityHint: Boolean = false,
@@ -111,13 +116,15 @@ fun GameArenaScreen(
     onRunFinished: (RunSummary) -> Unit,
     onAbandonRun: () -> Unit
 ) {
-    val sim = remember(sector.id, profile.userId, sentrySkin, skillRanks, deckCardIds) {
+    val sim = remember(sector.id, profile.userId, sentrySkin, skillRanks, deckCardIds, shopState, activeSupplies) {
         GameSimulation(
             sector = sector,
             profile = profile,
             sentrySkin = sentrySkin,
             skillRanks = skillRanks,
-            deckCardIds = deckCardIds
+            deckCardIds = deckCardIds,
+            shopState = shopState,
+            activeSupplies = activeSupplies
         )
     }
     var tickCounter by remember { mutableIntStateOf(0) }
@@ -133,6 +140,7 @@ fun GameArenaScreen(
     var reportedFinish by remember(sim) { mutableStateOf(false) }
 
     var abilityHintVisible by remember(sim, showAbilityHint) { mutableStateOf(showAbilityHint) }
+    var storyDispatchVisible by remember(sim, storyDialogueRu) { mutableStateOf(!storyDialogueRu.isNullOrBlank()) }
     var hintCountRecorded by remember(sim) { mutableStateOf(false) }
     var activeAbilityTooltip by remember { mutableStateOf<String?>(null) }
 
@@ -140,6 +148,14 @@ fun GameArenaScreen(
     var joystickAnchor by remember { mutableStateOf<Offset?>(null) }
     var joystickKnob by remember { mutableStateOf<Offset?>(null) }
     val gestureTracker = remember { ArenaGestureTracker() }
+    val renderCache = remember(sim) { ArenaRenderCache() }
+
+    LaunchedEffect(storyDispatchVisible, sim) {
+        if (storyDispatchVisible) {
+            delay(4600L)
+            storyDispatchVisible = false
+        }
+    }
 
     // Record & auto-hide Wave 1 tutorial hint after 3 seconds (stops permanently after 3 showings)
     LaunchedEffect(abilityHintVisible, sim) {
@@ -238,8 +254,6 @@ fun GameArenaScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(ObsidianVoid)
-            .statusBarsPadding()
-            .navigationBarsPadding()
     ) {
         val isLandscape = maxWidth > maxHeight * 1.15f
 
@@ -424,7 +438,8 @@ fun GameArenaScreen(
                             inspectedSentryId = inspectedSentryId,
                             joystickAnchor = null,
                             joystickKnob = null,
-                            textPaint = textPaint
+                            textPaint = textPaint,
+                            cache = renderCache
                         )
                     }
 
@@ -521,6 +536,29 @@ fun GameArenaScreen(
                         }
                     }
 
+                    // Story Stage Objective Pill (shown only on stages with special mechanics)
+                    val objectiveText = sim.stageObjectiveStatusRu()
+                    if (objectiveText != null) {
+                        val objColor = if (sim.stageObjectiveCompleted) JadeSoul else MoltenAmber
+                        Surface(
+                            color = ObsidianVoid.copy(alpha = 0.56f),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, objColor.copy(alpha = 0.72f)),
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(end = 8.dp, top = 8.dp)
+                                .testTag("stage_objective_pill")
+                        ) {
+                            Text(
+                                text = if (sim.stageObjectiveCompleted && sim.stageMechanic != StoryStageMechanic.ASH_STORM_SURVIVE_GATE) "✓ $objectiveText" else objectiveText,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = objColor,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
                     // Active Final Boss HP Bar (tracks splitting phases too!)
                     val bosses = sim.activeBosses()
                     if (bosses.isNotEmpty()) {
@@ -538,6 +576,41 @@ fun GameArenaScreen(
                                     }
                                 )
                         )
+                    }
+
+                    // Wave 1 Translucent Story Dialogue Dispatch
+                    AnimatedVisibility(
+                        visible = storyDispatchVisible && !abilityHintVisible && sim.currentWave == 1 && !isPaused && summary == null && !storyDialogueRu.isNullOrBlank(),
+                        enter = fadeIn(),
+                        exit = fadeOut(),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        Surface(
+                            color = ObsidianVoid.copy(alpha = 0.52f),
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, MoltenAmber.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .widthIn(max = 460.dp)
+                                .fillMaxWidth()
+                                .clickable { storyDispatchVisible = false }
+                                .testTag("story_wave1_dispatch")
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+                                Text(
+                                    text = storySpeakerRu ?: "Хроника Врат",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MoltenAmber
+                                )
+                                Text(
+                                    text = storyDialogueRu.orEmpty(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ParchmentIvory.copy(alpha = 0.94f)
+                                )
+                            }
+                        }
                     }
 
                     // Wave Banner
@@ -1017,6 +1090,16 @@ private fun SummaryHeaderAndReward(
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
             )
         }
+    }
+    if (summary.victory && summary.stageObjectiveCompleted && sector.stageMechanic != StoryStageMechanic.NONE) {
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "✓ Особое задание выполнено (+15 осколков)",
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            color = JadeSoul,
+            textAlign = TextAlign.Center
+        )
     }
 }
 

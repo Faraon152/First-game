@@ -33,6 +33,8 @@ import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.ShoppingBag
+import androidx.compose.material.icons.filled.Style
 import androidx.compose.material.icons.filled.Timelapse
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.Icon
@@ -65,9 +67,12 @@ import com.example.data.MAX_DECK_SIZE
 import com.example.data.STORY_STAGES
 import com.example.data.SentrySkin
 import com.example.data.SentryType
+import com.example.data.ShopItemId
+import com.example.data.ShopPersistenceState
 import com.example.data.StoryDeckPersistenceState
 import com.example.data.TacticalItemType
 import com.example.data.WardenProfile
+import com.example.data.isShopUnlocked
 import com.example.ui.theme.BorderRune
 import com.example.ui.theme.CharcoalStone
 import com.example.ui.theme.ChronoViolet
@@ -86,11 +91,16 @@ internal fun DeckTabContent(
     profile: WardenProfile,
     storyDeckState: StoryDeckPersistenceState,
     selectedSkin: SentrySkin,
+    shopState: ShopPersistenceState = ShopPersistenceState(),
+    showShopSection: Boolean = false,
+    onSelectShopSection: (Boolean) -> Unit = {},
+    onBuyShopItem: (ShopItemId) -> Unit = {},
     onToggleCard: (String) -> Unit,
     onSelectAspect: (CombatAspect) -> Unit,
     onSelectSkin: (SentrySkin) -> Unit
 ) {
     val isStory = storyDeckState.mode == GameMode.STORY
+    val shopUnlocked = isShopUnlocked(storyDeckState.completedStoryStages)
     val unlockedIds = remember(storyDeckState.mode, storyDeckState.completedStoryStages) {
         if (isStory) {
             DeckCodec.unlockedStoryCardIds(storyDeckState.completedStoryStages)
@@ -104,11 +114,100 @@ internal fun DeckTabContent(
     val towerCards = remember { ALL_DECK_CARDS.filterIsInstance<DeckCard.SentryCard>() }
     val itemCards = remember { ALL_DECK_CARDS.filterIsInstance<DeckCard.ItemCard>() }
 
-    LazyColumn(
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxSize()
-    ) {
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            val deckActive = !showShopSection
+            Surface(
+                color = if (deckActive) SpectralCyan.copy(alpha = 0.2f) else ObsidianSurface,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(if (deckActive) 1.5.dp else 1.dp, if (deckActive) SpectralCyan else BorderRune),
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable {
+                        GameSoundEngine.play(SoundEvent.UI_CLICK)
+                        onSelectShopSection(false)
+                    }
+                    .testTag("deck_subtab_cards")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Style,
+                        contentDescription = null,
+                        tint = if (deckActive) SpectralCyan else MistGray,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "КОЛОДА (${activeDeckIds.size}/$MAX_DECK_SIZE)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (deckActive) ParchmentIvory else MistGray
+                    )
+                }
+            }
+
+            val shopAccent = if (shopUnlocked) MoltenAmber else MistGray
+            Surface(
+                color = if (showShopSection) shopAccent.copy(alpha = 0.22f) else ObsidianSurface,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(
+                    width = if (showShopSection) 1.5.dp else 1.dp,
+                    color = if (showShopSection) shopAccent else BorderRune
+                ),
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable {
+                        GameSoundEngine.play(SoundEvent.UI_CLICK)
+                        onSelectShopSection(true)
+                    }
+                    .testTag("deck_subtab_shop")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = if (shopUnlocked) Icons.Filled.ShoppingBag else Icons.Filled.Lock,
+                        contentDescription = null,
+                        tint = if (showShopSection) shopAccent else if (shopUnlocked) MoltenAmber else MistGray,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = if (shopUnlocked) "ЛАВКА ПЕПЛА" else "ЛАВКА (ЭТ. 2)",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (showShopSection) ParchmentIvory else if (shopUnlocked) MoltenAmber else MistGray,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+
+        if (showShopSection) {
+            ShopCatalogContent(
+                profile = profile,
+                completedStoryStages = storyDeckState.completedStoryStages,
+                shopState = shopState,
+                onBuyItem = onBuyShopItem
+            )
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
         // Header + Mode Summary
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -382,6 +481,8 @@ internal fun DeckTabContent(
                 selectedSkin = selectedSkin,
                 onSelectSkin = onSelectSkin
             )
+        }
+    }
         }
     }
 }

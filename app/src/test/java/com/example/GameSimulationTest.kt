@@ -456,6 +456,95 @@ class GameSimulationTest {
         val cost2 = requireNotNull(sim.sentryUpgradeCost(sentry))
         assertEquals(0, cost2 % 10)
     }
+
+    @Test
+    fun shopUnlocksAfterStageTwoAndAppliesModifiersAndConsumesSupplies() {
+        assertFalse(com.example.data.isShopUnlocked(0))
+        assertFalse(com.example.data.isShopUnlocked(1))
+        assertTrue(com.example.data.isShopUnlocked(2))
+        assertTrue(com.example.data.isShopUnlocked(5))
+
+        var state = com.example.data.ShopPersistenceState()
+            .withPurchased(com.example.data.ShopItemId.ALCHEMIST_POUCH)
+            .withPurchased(com.example.data.ShopItemId.BASTION_HEART)
+            .withPurchased(com.example.data.ShopItemId.BATTLE_RATION)
+            .withPurchased(com.example.data.ShopItemId.AEGIS_SIGIL)
+
+        assertEquals(1, state.rankOf(com.example.data.ShopItemId.ALCHEMIST_POUCH))
+        assertEquals(1, state.stockOf(com.example.data.ShopItemId.BATTLE_RATION))
+
+        val (afterConsume, activeSupplies) = state.consumeBattleSupplies()
+        assertEquals(0, afterConsume.stockOf(com.example.data.ShopItemId.BATTLE_RATION))
+        assertEquals(0, afterConsume.stockOf(com.example.data.ShopItemId.AEGIS_SIGIL))
+        assertTrue(com.example.data.ShopItemId.BATTLE_RATION in activeSupplies)
+        assertTrue(com.example.data.ShopItemId.AEGIS_SIGIL in activeSupplies)
+
+        val sector = GAME_SECTORS.first()
+        val baseSim = GameSimulation(sector, testProfile(), layoutSeed = 10L)
+        val shopSim = GameSimulation(
+            sector = sector,
+            profile = testProfile(),
+            shopState = afterConsume,
+            activeSupplies = activeSupplies,
+            layoutSeed = 10L
+        )
+        assertEquals(baseSim.essence + 20 + 50, shopSim.essence)
+        assertEquals(baseSim.gateMaxHp + 35f + 100f, shopSim.gateMaxHp, 0.1f)
+        assertEquals(baseSim.playerMaxHp + 35f, shopSim.playerMaxHp, 0.1f)
+    }
+
+    @Test
+    fun storyStagesSelectivelyEnableUniqueMechanicsAndInteractiveObjects() {
+        val stages = com.example.data.STORY_STAGES
+        assertEquals(com.example.data.StoryStageMechanic.NONE, stages[0].mechanic)
+        assertEquals(com.example.data.StoryStageMechanic.BUILD_HARVESTERS, stages[1].mechanic)
+        assertEquals(com.example.data.StoryStageMechanic.NONE, stages[2].mechanic)
+        assertEquals(com.example.data.StoryStageMechanic.CHRONO_CRYSTALS_AND_KILLS, stages[3].mechanic)
+        assertEquals(com.example.data.StoryStageMechanic.DESTROY_BLOOD_TOTEMS, stages[7].mechanic)
+
+        // Stage 2: building 2 Harvesters completes BUILD_HARVESTERS and grants +60 essence
+        val stage2 = stages[1].sector
+        val sim2 = GameSimulation(stage2, testProfile(), layoutSeed = 4L)
+        sim2.essence = 500
+        assertTrue(sim2.tryPlaceOrReclaimSentry(1, 0, SentryType.HARVESTER, false))
+        assertEquals(1, sim2.stageObjectiveProgress)
+        assertFalse(sim2.stageObjectiveCompleted)
+        val essenceBeforeSecond = sim2.essence
+        assertTrue(sim2.tryPlaceOrReclaimSentry(2, 0, SentryType.HARVESTER, false))
+        assertTrue(sim2.stageObjectiveCompleted)
+        assertEquals(essenceBeforeSecond - SentryType.HARVESTER.essenceCost + 60, sim2.essence)
+
+        // Stage 8: spawns 2 Blood Totems initially and tapping both completes the objective
+        val stage8 = stages[7].sector
+        val sim8 = GameSimulation(stage8, testProfile(), layoutSeed = 8L)
+        assertEquals(2, sim8.interactiveObjects.size)
+        val firstTotem = sim8.interactiveObjects[0]
+        val secondTotem = sim8.interactiveObjects[1]
+        assertTrue(sim8.tryInteractAt(firstTotem.x, firstTotem.y))
+        assertEquals(1, sim8.stageObjectiveProgress)
+        assertTrue(sim8.tryInteractAt(secondTotem.x, secondTotem.y))
+        assertTrue(sim8.stageObjectiveCompleted)
+    }
+
+    @Test
+    fun chronoPhantomTeleportSynchronizesLaneIndex() {
+        val sim = GameSimulation(GAME_SECTORS.last(), testProfile(), layoutSeed = 19L)
+        sim.autoFireEnabled = false
+        val phantom = com.example.game.EnemyUnit(
+            id = 5555,
+            kind = EnemyKind.CHRONO_PHANTOM,
+            lane = 2,
+            x = 0.72f,
+            y = sim.laneCenterY(2),
+            hp = 200f,
+            maxHp = 200f,
+            jumpCooldown = 0.01f
+        )
+        sim.enemies.add(phantom)
+        sim.step(0.05f)
+        val nearestLane = (0 until com.example.game.ARENA_LANES).minByOrNull { lane ->
+            kotlin.math.abs(sim.laneCenterY(lane) - phantom.y)
+        }
+        assertEquals(nearestLane, phantom.lane)
+    }
 }
-
-

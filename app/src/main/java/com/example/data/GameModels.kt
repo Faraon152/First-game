@@ -221,6 +221,19 @@ enum class TacticalItemType(
     )
 }
 
+enum class StoryStageMechanic(
+    val titleRu: String,
+    val objectiveHintRu: String
+) {
+    NONE("Классическая оборона", ""),
+    BUILD_HARVESTERS("Задача: 2 Жнеца", "Постройте 2 Жнецов Эссенции (+60 эсс. и +30 Вратам)"),
+    CHRONO_CRYSTALS_AND_KILLS("Хроно-Кристаллы", "Собирайте ледяные кристаллы и убейте 8 врагов в Хроно-сдвиге"),
+    SEAL_BEACONS("Маяки Разлома", "Запечатайте 3 Маяка Разлома на арене для удара Новы и +55 эсс."),
+    DESTROY_BLOOD_TOTEMS("Тотемы Ярости", "Сломайте 2 Кровавых Тотема (касанием/тапом), сняв ускорение орды"),
+    ASH_STORM_SURVIVE_GATE("Пепельная Буря", "Удержите прочность Врат выше 60% и ловите золотые искры бури"),
+    ACTIVATE_REALITY_PYLONS("Якоря Реальности", "Включите 3 Якоря Реальности для прорыва барьера Абсолюта")
+}
+
 data class SectorConfig(
     val id: String,
     val nameRu: String,
@@ -234,7 +247,8 @@ data class SectorConfig(
     val bossArchetype: BossArchetype = BossArchetype.SPLITTER,
     val storyStageNumber: Int = 0,
     val preferredTheme: ArenaTheme? = null,
-    val unlockRewardSummaryRu: String = ""
+    val unlockRewardSummaryRu: String = "",
+    val stageMechanic: StoryStageMechanic = StoryStageMechanic.NONE
 )
 
 val GAME_SECTORS = listOf(

@@ -1,6 +1,11 @@
 package com.example.ui.sanctuary
 
 import android.net.Uri
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -17,10 +22,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -43,6 +46,7 @@ import androidx.compose.material.icons.filled.MenuBook
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.ShoppingBag
 import androidx.compose.material.icons.filled.Style
 import androidx.compose.material.icons.filled.Timelapse
 import androidx.compose.material.icons.filled.CheckCircle
@@ -120,11 +124,14 @@ import com.example.data.STORY_STAGES
 import com.example.data.SectorConfig
 import com.example.data.SentrySkin
 import com.example.data.SentryType
+import com.example.data.ShopPersistenceState
 import com.example.data.SkillTreeCodec
 import com.example.data.StoryDeckPersistenceState
+import com.example.data.StoryStageMechanic
 import com.example.data.TacticalItemType
 import com.example.data.WardenAvatarState
 import com.example.data.WardenProfile
+import com.example.data.isShopUnlocked
 import com.example.game.EnemyKind
 import com.example.ui.theme.BorderRune
 import com.example.ui.theme.CharcoalStone
@@ -168,9 +175,11 @@ fun SanctuaryScreen(
     val skillRanks by viewModel.skillRanks.collectAsStateWithLifecycle()
     val avatarState by viewModel.avatarState.collectAsStateWithLifecycle()
     val storyDeckState by viewModel.storyDeckState.collectAsStateWithLifecycle()
+    val shopState by viewModel.shopState.collectAsStateWithLifecycle()
     val statusMessage by viewModel.actionStatusMessage.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(SanctuaryTab.CITADEL) }
+    var openDeckOnShop by remember { mutableStateOf(false) }
     var showAvatarDialog by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -191,7 +200,7 @@ fun SanctuaryScreen(
 
         Scaffold(
             containerColor = ObsidianVoid,
-            contentWindowInsets = WindowInsets.navigationBars,
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
             snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
             bottomBar = {
                 if (!useRail) {
@@ -205,6 +214,9 @@ fun SanctuaryScreen(
                                 selected = selected,
                                 onClick = {
                                     GameSoundEngine.play(SoundEvent.UI_CLICK)
+                                    if (tab == SanctuaryTab.DECK && currentTab != SanctuaryTab.DECK) {
+                                        openDeckOnShop = false
+                                    }
                                     currentTab = tab
                                 },
                                 icon = {
@@ -242,9 +254,7 @@ fun SanctuaryScreen(
                 if (useRail) {
                     NavigationRail(
                         containerColor = ObsidianSurface,
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .statusBarsPadding()
+                        modifier = Modifier.fillMaxHeight()
                     ) {
                         Spacer(Modifier.height(16.dp))
                         SanctuaryTab.entries.forEach { tab ->
@@ -253,6 +263,9 @@ fun SanctuaryScreen(
                                 selected = selected,
                                 onClick = {
                                     GameSoundEngine.play(SoundEvent.UI_CLICK)
+                                    if (tab == SanctuaryTab.DECK && currentTab != SanctuaryTab.DECK) {
+                                        openDeckOnShop = false
+                                    }
                                     currentTab = tab
                                 },
                                 icon = {
@@ -283,8 +296,7 @@ fun SanctuaryScreen(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxHeight()
-                        .statusBarsPadding(),
+                        .fillMaxHeight(),
                     contentAlignment = Alignment.TopCenter
                 ) {
                     when (val state = profileUiState) {
@@ -345,6 +357,7 @@ fun SanctuaryScreen(
                                         SanctuaryTab.CITADEL -> CitadelTabContent(
                                             profile = profile,
                                             storyDeckState = storyDeckState,
+                                            shopState = shopState,
                                             selectedSector = selectedSector,
                                             selectedSkin = selectedSkin,
                                             onSelectGameMode = viewModel::selectGameMode,
@@ -354,6 +367,12 @@ fun SanctuaryScreen(
                                             onSelectSkin = viewModel::selectSentrySkin,
                                             onOpenDeckBuilder = {
                                                 GameSoundEngine.play(SoundEvent.UI_CLICK)
+                                                openDeckOnShop = false
+                                                currentTab = SanctuaryTab.DECK
+                                            },
+                                            onOpenShop = {
+                                                GameSoundEngine.play(SoundEvent.UI_CLICK)
+                                                openDeckOnShop = true
                                                 currentTab = SanctuaryTab.DECK
                                             },
                                             onLaunchExpedition = { onLaunchExpedition(profile) }
@@ -362,6 +381,12 @@ fun SanctuaryScreen(
                                             profile = profile,
                                             storyDeckState = storyDeckState,
                                             selectedSkin = selectedSkin,
+                                            shopState = shopState,
+                                            showShopSection = openDeckOnShop,
+                                            onSelectShopSection = { openDeckOnShop = it },
+                                            onBuyShopItem = { item ->
+                                                viewModel.purchaseShopItem(item, profile)
+                                            },
                                             onToggleCard = viewModel::toggleDeckCard,
                                             onSelectAspect = viewModel::selectAspect,
                                             onSelectSkin = viewModel::selectSentrySkin
@@ -497,6 +522,7 @@ private fun TopCurrencyBar(
 private fun CitadelTabContent(
     profile: WardenProfile,
     storyDeckState: StoryDeckPersistenceState,
+    shopState: ShopPersistenceState,
     selectedSector: SectorConfig,
     selectedSkin: SentrySkin,
     onSelectGameMode: (GameMode) -> Unit,
@@ -505,6 +531,7 @@ private fun CitadelTabContent(
     onSelectAspect: (CombatAspect) -> Unit,
     onSelectSkin: (SentrySkin) -> Unit,
     onOpenDeckBuilder: () -> Unit,
+    onOpenShop: () -> Unit,
     onLaunchExpedition: () -> Unit
 ) {
     val isStory = storyDeckState.mode == GameMode.STORY
@@ -512,6 +539,8 @@ private fun CitadelTabContent(
         ?: STORY_STAGES.first()
     val displayedSector = if (isStory) currentStage.sector else selectedSector
     val activeDeckIds = if (isStory) storyDeckState.storyDeckIds else storyDeckState.wavesDeckIds
+    val shopUnlocked = isShopUnlocked(storyDeckState.completedStoryStages)
+    val totalSupplies = shopState.supplyCharges.values.sum()
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val isWide = maxWidth >= 600.dp
@@ -537,8 +566,11 @@ private fun CitadelTabContent(
                         profile = profile,
                         selectedSector = displayedSector,
                         activeDeckCount = activeDeckIds.size,
+                        shopUnlocked = shopUnlocked,
+                        totalSupplies = totalSupplies,
                         compactBanner = true,
                         onOpenDeckBuilder = onOpenDeckBuilder,
+                        onOpenShop = onOpenShop,
                         onLaunchExpedition = onLaunchExpedition
                     )
                     CompactSkinSelector(
@@ -585,8 +617,11 @@ private fun CitadelTabContent(
                     profile = profile,
                     selectedSector = displayedSector,
                     activeDeckCount = activeDeckIds.size,
+                    shopUnlocked = shopUnlocked,
+                    totalSupplies = totalSupplies,
                     compactBanner = false,
                     onOpenDeckBuilder = onOpenDeckBuilder,
+                    onOpenShop = onOpenShop,
                     onLaunchExpedition = onLaunchExpedition
                 )
                 if (isStory) {
@@ -665,10 +700,24 @@ private fun CitadelHeroCard(
     profile: WardenProfile,
     selectedSector: SectorConfig,
     activeDeckCount: Int,
+    shopUnlocked: Boolean,
+    totalSupplies: Int,
     compactBanner: Boolean,
     onOpenDeckBuilder: () -> Unit,
+    onOpenShop: () -> Unit,
     onLaunchExpedition: () -> Unit
 ) {
+    val ctaGlowTransition = rememberInfiniteTransition(label = "cta_glow")
+    val ctaGlowAlpha by ctaGlowTransition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 0.95f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1500),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "cta_glow_alpha"
+    )
+
     Card(
         shape = RoundedCornerShape(16.dp),
         border = BorderStroke(1.dp, BorderRune),
@@ -742,6 +791,19 @@ private fun CitadelHeroCard(
                         .weight(1f)
                         .clickable(onClick = onOpenDeckBuilder)
                 )
+                CompactMetricChip(
+                    label = "ЛАВКА",
+                    value = when {
+                        !shopUnlocked -> "ЭТ.2"
+                        totalSupplies > 0 -> "$totalSupplies шт."
+                        else -> "ОТКР."
+                    },
+                    color = if (shopUnlocked) MoltenAmber else MistGray,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clickable(onClick = onOpenShop)
+                        .testTag("citadel_shop_shortcut")
+                )
             }
             if (selectedSector.unlockRewardSummaryRu.isNotBlank()) {
                 Spacer(Modifier.height(6.dp))
@@ -761,25 +823,32 @@ private fun CitadelHeroCard(
                 }
             }
             Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = onLaunchExpedition,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MoltenAmber,
-                    contentColor = ObsidianVoid
-                ),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("launch_expedition_button")
+            Surface(
+                shape = RoundedCornerShape(13.dp),
+                border = BorderStroke(1.5.dp, MoltenAmber.copy(alpha = ctaGlowAlpha)),
+                color = Color.Transparent,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = stringResource(id = R.string.cta_enter_battle),
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
+                Button(
+                    onClick = onLaunchExpedition,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MoltenAmber,
+                        contentColor = ObsidianVoid
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("launch_expedition_button")
+                ) {
+                    Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = stringResource(id = R.string.cta_enter_battle),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
             }
         }
     }
@@ -886,22 +955,50 @@ private fun StoryStageProgressionCard(
                 border = BorderStroke(1.dp, BorderRune),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                    Text(
+                        text = selectedStage.storyChapterRu.uppercase(),
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MoltenAmber
+                    )
+                    Spacer(Modifier.height(2.dp))
                     Text(
                         text = "${selectedStage.sector.nameRu} • Босс: ${selectedStage.sector.bossTitleRu}",
                         style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = ParchmentIvory
                     )
-                    Spacer(Modifier.height(2.dp))
+                    Spacer(Modifier.height(4.dp))
                     Text(
-                        text = selectedStage.sector.loreRu,
+                        text = "${selectedStage.storySpeakerRu}: ${selectedStage.storyDialogueRu}",
                         style = MaterialTheme.typography.bodySmall,
-                        color = MistGray,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
+                        color = ParchmentIvory.copy(alpha = 0.88f)
                     )
-                    Spacer(Modifier.height(3.dp))
+                    if (selectedStage.mechanic != StoryStageMechanic.NONE) {
+                        Spacer(Modifier.height(6.dp))
+                        Surface(
+                            color = SpectralCyan.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(8.dp),
+                            border = BorderStroke(1.dp, SpectralCyan.copy(alpha = 0.55f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)) {
+                                Text(
+                                    text = "ОСОБАЯ ЗАДАЧА: ${selectedStage.mechanic.titleRu.uppercase()}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = SpectralCyan
+                                )
+                                Text(
+                                    text = selectedStage.mechanic.objectiveHintRu,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ParchmentIvory
+                                )
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(4.dp))
                     Text(
                         text = "Босс: ${selectedStage.sector.bossArchetype.mechanicSummaryRu}",
                         style = MaterialTheme.typography.labelSmall,

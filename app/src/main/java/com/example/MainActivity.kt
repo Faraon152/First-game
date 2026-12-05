@@ -1,10 +1,16 @@
 package com.example
 
 import android.content.Context
+import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -26,6 +32,7 @@ import com.example.auth.authStateFlow
 import com.example.data.AvatarStorage
 import com.example.data.LocalRoomRepository
 import com.example.data.SentrySkin
+import com.example.data.ShopStorage
 import com.example.data.SkillTreeStorage
 import com.example.data.StoryDeckStorage
 import com.example.data.WardenRepository
@@ -45,10 +52,37 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        applyImmersiveFullscreen()
         setContent {
             VrataPeplaTheme {
                 AppNavigation()
             }
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) {
+            applyImmersiveFullscreen()
+        }
+    }
+
+    private fun applyImmersiveFullscreen() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        @Suppress("DEPRECATION")
+        window.statusBarColor = Color.TRANSPARENT
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        WindowInsetsControllerCompat(window, window.decorView).apply {
+            systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
         }
     }
 }
@@ -168,6 +202,7 @@ private fun AuthenticatedGameRoot(
                 val savedSkillRanks = SkillTreeStorage.load(prefs, sessionKey)
                 val savedAvatar = AvatarStorage.loadAvatar(prefs, sessionKey)
                 val savedStoryDeck = StoryDeckStorage.load(prefs, sessionKey)
+                val savedShopState = ShopStorage.load(prefs, sessionKey)
                 SanctuaryViewModel(
                     repository = repo,
                     defaultDisplayName = defaultDisplayName,
@@ -186,6 +221,10 @@ private fun AuthenticatedGameRoot(
                     initialStoryDeck = savedStoryDeck,
                     onStoryDeckPersisted = { state ->
                         StoryDeckStorage.save(prefs, sessionKey, state)
+                    },
+                    initialShopState = savedShopState,
+                    onShopStatePersisted = { state ->
+                        ShopStorage.save(prefs, sessionKey, state)
                     }
                 )
             }
@@ -204,6 +243,10 @@ private fun AuthenticatedGameRoot(
             sentrySkin = currentBattle.sentrySkin,
             skillRanks = currentBattle.skillRanks,
             deckCardIds = currentBattle.deckCardIds,
+            shopState = currentBattle.shopState,
+            activeSupplies = currentBattle.activeSupplies,
+            storySpeakerRu = currentBattle.storySpeakerRu,
+            storyDialogueRu = currentBattle.storyDialogueRu,
             soundEnabled = soundEnabled,
             onToggleSound = onToggleSound,
             showAbilityHint = showAbilityHint,
