@@ -8,6 +8,7 @@ interface GameProgressRepository {
     fun observeRuns(): Flow<List<ExpeditionRun>>
     suspend fun ensureProfile(defaultDisplayName: String): Result<Unit>
     suspend fun upgradeTalent(talent: TalentType, currentProfile: WardenProfile): Result<Unit>
+    suspend fun spendShards(amount: Long, currentProfile: WardenProfile): Result<Unit>
     suspend fun setAspect(aspect: CombatAspect): Result<Unit>
     suspend fun updateDisplayName(newName: String): Result<Unit>
     suspend fun recordExpeditionResult(

@@ -1,5 +1,6 @@
 package com.example.ui.sanctuary
 
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -30,7 +31,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
-import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CameraAlt
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
@@ -39,11 +40,12 @@ import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Timelapse
-import androidx.compose.material.icons.filled.Upgrade
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -52,7 +54,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -63,6 +64,8 @@ import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
@@ -98,11 +101,12 @@ import com.example.data.CombatAspect
 import com.example.data.ExpeditionRun
 import com.example.data.GAME_SECTORS
 import com.example.data.SectorConfig
+import com.example.data.SentrySkin
 import com.example.data.SentryType
-import com.example.data.TalentType
+import com.example.data.SkillTreeCodec
+import com.example.data.WardenAvatarState
 import com.example.data.WardenProfile
 import com.example.game.EnemyKind
-import com.example.ui.theme.AshSlate
 import com.example.ui.theme.BorderRune
 import com.example.ui.theme.CharcoalStone
 import com.example.ui.theme.ChronoViolet
@@ -133,14 +137,19 @@ enum class SanctuaryTab(
 fun SanctuaryScreen(
     viewModel: SanctuaryViewModel,
     onLaunchExpedition: (SectorConfig, WardenProfile) -> Unit,
+    onPickGalleryAvatar: (Uri) -> Unit = {},
     onExitOfflineMode: () -> Unit
 ) {
     val profileUiState by viewModel.profileState.collectAsStateWithLifecycle()
     val runsUiState by viewModel.runsState.collectAsStateWithLifecycle()
     val selectedSector by viewModel.selectedSector.collectAsStateWithLifecycle()
+    val selectedSkin by viewModel.selectedSkin.collectAsStateWithLifecycle()
+    val skillRanks by viewModel.skillRanks.collectAsStateWithLifecycle()
+    val avatarState by viewModel.avatarState.collectAsStateWithLifecycle()
     val statusMessage by viewModel.actionStatusMessage.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(SanctuaryTab.CITADEL) }
+    var showAvatarDialog by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(statusMessage) {
@@ -281,24 +290,42 @@ fun SanctuaryScreen(
                                     CircularProgressIndicator(color = MoltenAmber)
                                 }
                             } else {
+                                val totalPower = profile.powerRating() + SkillTreeCodec.totalInvestedRanks(skillRanks)
+                                if (showAvatarDialog) {
+                                    AvatarPickerDialog(
+                                        currentAvatar = avatarState,
+                                        displayName = profile.displayName,
+                                        onSelectPreset = viewModel::selectAvatarPreset,
+                                        onPickGalleryUri = onPickGalleryAvatar,
+                                        onDismiss = { showAvatarDialog = false }
+                                    )
+                                }
                                 Column(
                                     modifier = Modifier
                                         .widthIn(max = 720.dp)
                                         .fillMaxSize()
                                 ) {
-                                    TopCurrencyBar(profile = profile)
+                                    TopCurrencyBar(
+                                        profile = profile,
+                                        avatar = avatarState,
+                                        totalPower = totalPower,
+                                        onAvatarClick = { showAvatarDialog = true }
+                                    )
                                     when (currentTab) {
                                         SanctuaryTab.CITADEL -> CitadelTabContent(
                                             profile = profile,
                                             selectedSector = selectedSector,
+                                            selectedSkin = selectedSkin,
                                             onSelectSector = viewModel::selectSector,
                                             onSelectAspect = viewModel::selectAspect,
+                                            onSelectSkin = viewModel::selectSentrySkin,
                                             onLaunchExpedition = { onLaunchExpedition(selectedSector, profile) }
                                         )
-                                        SanctuaryTab.FORGE -> ForgeTabContent(
+                                        SanctuaryTab.FORGE -> SkillTreeTabContent(
                                             profile = profile,
-                                            onUpgradeTalent = { talent ->
-                                                viewModel.upgradeTalent(talent, profile)
+                                            skillRanks = skillRanks,
+                                            onUpgradeNode = { node ->
+                                                viewModel.upgradeSkillNode(node, profile)
                                             }
                                         )
                                         SanctuaryTab.CHRONICLE -> ChronicleTabContent(
@@ -307,7 +334,10 @@ fun SanctuaryScreen(
                                         )
                                         SanctuaryTab.PROFILE -> ProfileTabContent(
                                             profile = profile,
+                                            avatar = avatarState,
+                                            totalPower = totalPower,
                                             isCloudBacked = viewModel.isCloudBacked,
+                                            onChangeAvatarClick = { showAvatarDialog = true },
                                             onRename = viewModel::updateDisplayName,
                                             onExitOfflineMode = onExitOfflineMode
                                         )
@@ -323,7 +353,12 @@ fun SanctuaryScreen(
 }
 
 @Composable
-private fun TopCurrencyBar(profile: WardenProfile) {
+private fun TopCurrencyBar(
+    profile: WardenProfile,
+    avatar: WardenAvatarState,
+    totalPower: Int,
+    onAvatarClick: () -> Unit
+) {
     Surface(
         color = ObsidianSurface,
         border = BorderStroke(1.dp, BorderRune.copy(alpha = 0.6f)),
@@ -336,14 +371,17 @@ private fun TopCurrencyBar(profile: WardenProfile) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_warden_crest_1796322518121),
-                    contentDescription = profile.displayName,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(onClick = onAvatarClick)
+                    .testTag("top_avatar_button")
+            ) {
+                WardenAvatarImage(
+                    avatar = avatar,
+                    displayName = profile.displayName,
+                    size = 40.dp
                 )
                 Spacer(Modifier.width(10.dp))
                 Column {
@@ -355,7 +393,7 @@ private fun TopCurrencyBar(profile: WardenProfile) {
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "МОЩЬ ${profile.powerRating()} • ${profile.aspectEnum().titleRu}",
+                        text = "МОЩЬ $totalPower • ${profile.aspectEnum().titleRu}",
                         style = MaterialTheme.typography.labelSmall,
                         color = SpectralCyan
                     )
@@ -393,221 +431,366 @@ private fun TopCurrencyBar(profile: WardenProfile) {
 private fun CitadelTabContent(
     profile: WardenProfile,
     selectedSector: SectorConfig,
+    selectedSkin: SentrySkin,
     onSelectSector: (SectorConfig) -> Unit,
     onSelectAspect: (CombatAspect) -> Unit,
+    onSelectSkin: (SentrySkin) -> Unit,
     onLaunchExpedition: () -> Unit
 ) {
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        modifier = Modifier.fillMaxSize()
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isWide = maxWidth >= 600.dp
+
+        if (isWide) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CitadelHeroCard(
+                        profile = profile,
+                        selectedSector = selectedSector,
+                        compactBanner = true,
+                        onLaunchExpedition = onLaunchExpedition
+                    )
+                    CompactSkinSelector(
+                        selectedSkin = selectedSkin,
+                        onSelectSkin = onSelectSkin
+                    )
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(1.05f)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    DifficultySliderCard(
+                        selectedSector = selectedSector,
+                        onSelectSector = onSelectSector
+                    )
+                    CompactAspectSelector(
+                        activeAspect = profile.aspectEnum(),
+                        onSelectAspect = onSelectAspect
+                    )
+                }
+            }
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CitadelHeroCard(
+                    profile = profile,
+                    selectedSector = selectedSector,
+                    compactBanner = false,
+                    onLaunchExpedition = onLaunchExpedition
+                )
+                DifficultySliderCard(
+                    selectedSector = selectedSector,
+                    onSelectSector = onSelectSector
+                )
+                CompactAspectSelector(
+                    activeAspect = profile.aspectEnum(),
+                    onSelectAspect = onSelectAspect
+                )
+                CompactSkinSelector(
+                    selectedSkin = selectedSkin,
+                    onSelectSkin = onSelectSkin
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun CitadelHeroCard(
+    profile: WardenProfile,
+    selectedSector: SectorConfig,
+    compactBanner: Boolean,
+    onLaunchExpedition: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, BorderRune),
+        colors = CardDefaults.cardColors(containerColor = CharcoalStone),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        // Hero Citadel Card
-        item {
-            Card(
-                shape = RoundedCornerShape(18.dp),
-                border = BorderStroke(1.dp, BorderRune),
-                colors = CardDefaults.cardColors(containerColor = CharcoalStone),
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(if (compactBanner) 96.dp else 104.dp)
+        ) {
+            Image(
+                painter = painterResource(id = R.drawable.img_hero_sanctuary_1796322516890),
+                contentDescription = selectedSector.nameRu,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            0f to ObsidianVoid.copy(alpha = 0.25f),
+                            0.55f to ObsidianVoid.copy(alpha = 0.72f),
+                            1f to CharcoalStone
+                        )
+                    )
+            )
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Surface(
+                    color = CrimsonEmber.copy(alpha = 0.26f),
+                    shape = RoundedCornerShape(6.dp),
+                    border = BorderStroke(1.dp, CrimsonEmber.copy(alpha = 0.65f))
+                ) {
+                    Text(
+                        text = "${selectedSector.difficultyLabelRu} • БОСС: ${selectedSector.bossTitleRu.uppercase()}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ParchmentIvory,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                    )
+                }
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = selectedSector.nameRu,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = ParchmentIvory,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CompactMetricChip("ВОЛНЫ", "${selectedSector.wavesCount}", MoltenAmber, Modifier.weight(1f))
+                CompactMetricChip("НАГРАДА", "x${selectedSector.rewardMultiplier}", JadeSoul, Modifier.weight(1f))
+                CompactMetricChip("РЕКОРД", "${profile.bestScore}", SpectralCyan, Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = onLaunchExpedition,
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = MoltenAmber,
+                    contentColor = ObsidianVoid
+                ),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("launch_expedition_button")
+            ) {
+                Icon(Icons.Filled.PlayArrow, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = stringResource(id = R.string.cta_enter_battle),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DifficultySliderCard(
+    selectedSector: SectorConfig,
+    onSelectSector: (SectorConfig) -> Unit
+) {
+    val selectedIndex = GAME_SECTORS.indexOfFirst { it.id == selectedSector.id }.coerceAtLeast(0)
+    val shortStops = listOf("Лёгк.", "Сред.", "Тяж.", "Кошм.", "Легенд.")
+    val diffColor = when (selectedIndex) {
+        0 -> JadeSoul
+        1 -> SpectralCyan
+        2 -> MoltenAmber
+        3 -> EmberGlow
+        else -> CrimsonEmber
+    }
+
+    Surface(
+        color = ObsidianSurface,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, BorderRune),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "СЛОЖНОСТЬ РУБЕЖА",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MistGray
+                )
+                Surface(
+                    color = diffColor.copy(alpha = 0.18f),
+                    shape = RoundedCornerShape(6.dp),
+                    border = BorderStroke(1.dp, diffColor.copy(alpha = 0.65f))
+                ) {
+                    Text(
+                        text = "${selectedSector.difficultyLabelRu} • ${selectedSector.wavesCount} ВОЛН",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = diffColor,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    )
+                }
+            }
+
+            Slider(
+                value = selectedIndex.toFloat(),
+                onValueChange = { raw ->
+                    val idx = kotlin.math.round(raw).toInt().coerceIn(0, GAME_SECTORS.lastIndex)
+                    onSelectSector(GAME_SECTORS[idx])
+                },
+                valueRange = 0f..(GAME_SECTORS.lastIndex.toFloat()),
+                steps = (GAME_SECTORS.size - 2).coerceAtLeast(0),
+                colors = SliderDefaults.colors(
+                    thumbColor = diffColor,
+                    activeTrackColor = diffColor,
+                    inactiveTrackColor = CharcoalStone,
+                    activeTickColor = ObsidianVoid,
+                    inactiveTickColor = MistGray
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(34.dp)
+                    .testTag("difficulty_slider")
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                GAME_SECTORS.forEachIndexed { idx, sector ->
+                    val active = idx == selectedIndex
+                    Text(
+                        text = shortStops.getOrElse(idx) { sector.difficultyLabelRu },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                        color = if (active) diffColor else MistGray,
+                        modifier = Modifier
+                            .clickable { onSelectSector(sector) }
+                            .padding(horizontal = 2.dp, vertical = 2.dp)
+                            .testTag("sector_card_${sector.id}")
+                    )
+                }
+            }
+
+            Spacer(Modifier.height(6.dp))
+            Surface(
+                color = CharcoalStone,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, diffColor.copy(alpha = 0.35f)),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(190.dp)
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_hero_sanctuary_1796322516890),
-                        contentDescription = selectedSector.nameRu,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
+                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)) {
+                    Text(
+                        text = "${selectedSector.nameRu} • Мощь ${selectedSector.recommendedPower}+ • Босс: ${selectedSector.bossTitleRu}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ParchmentIvory,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    0f to ObsidianVoid.copy(alpha = 0.25f),
-                                    0.55f to ObsidianVoid.copy(alpha = 0.65f),
-                                    1f to CharcoalStone
-                                )
-                            )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = selectedSector.loreRu,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MistGray,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(16.dp)
-                    ) {
-                        Surface(
-                            color = CrimsonEmber.copy(alpha = 0.24f),
-                            shape = RoundedCornerShape(6.dp),
-                            border = BorderStroke(1.dp, CrimsonEmber.copy(alpha = 0.65f))
-                        ) {
-                            Text(
-                                text = "${selectedSector.difficultyLabelRu} • БОСС: ${selectedSector.bossTitleRu.uppercase()}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ParchmentIvory,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                        Spacer(Modifier.height(6.dp))
-                        Text(
-                            text = selectedSector.nameRu,
-                            style = MaterialTheme.typography.headlineLarge,
-                            color = ParchmentIvory
-                        )
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = selectedSector.loreRu,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MistGray,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        MiniMetric("ВОЛНЫ", "${selectedSector.wavesCount}", MoltenAmber, Modifier.weight(1f))
-                        MiniMetric("НАГРАДА", "x${selectedSector.rewardMultiplier}", JadeSoul, Modifier.weight(1f))
-                        MiniMetric("РЕКОРД", "${profile.bestScore}", SpectralCyan, Modifier.weight(1f))
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    Button(
-                        onClick = onLaunchExpedition,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MoltenAmber,
-                            contentColor = ObsidianVoid
-                        ),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(54.dp)
-                            .testTag("launch_expedition_button")
-                    ) {
-                        Icon(Icons.Filled.PlayArrow, contentDescription = null)
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = stringResource(id = R.string.cta_enter_battle),
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
                 }
             }
         }
+    }
+}
 
-        // Sector Selector
-        item {
-            Text(
-                text = "ВЫБОР РУБЕЖА",
-                style = MaterialTheme.typography.labelLarge,
-                color = MistGray
-            )
-            Spacer(Modifier.height(8.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                GAME_SECTORS.forEach { sector ->
-                    val isSelected = sector.id == selectedSector.id
-                    Surface(
-                        color = if (isSelected) AshSlate else ObsidianSurface,
-                        shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(
-                            width = if (isSelected) 1.5.dp else 1.dp,
-                            color = if (isSelected) MoltenAmber else BorderRune
-                        ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelectSector(sector) }
-                            .testTag("sector_card_${sector.id}")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = sector.nameRu,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = if (isSelected) MoltenAmber else ParchmentIvory
-                                    )
-                                    Surface(
-                                        color = if (isSelected) MoltenAmber.copy(alpha = 0.2f) else CharcoalStone,
-                                        shape = RoundedCornerShape(6.dp)
-                                    ) {
-                                        Text(
-                                            text = sector.difficultyLabelRu,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (isSelected) MoltenAmber else SpectralCyan,
-                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                        )
-                                    }
-                                }
-                                Spacer(Modifier.height(2.dp))
-                                Text(
-                                    text = "${sector.wavesCount} волн • x${sector.rewardMultiplier} • Мощь ${sector.recommendedPower}+",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MistGray
-                                )
-                                Text(
-                                    text = "Финал: ${sector.bossTitleRu}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = CrimsonEmber
-                                )
-                            }
-                            if (isSelected) {
-                                Icon(
-                                    imageVector = Icons.Filled.CheckCircle,
-                                    contentDescription = "Выбрано",
-                                    tint = MoltenAmber
-                                )
-                            }
-                        }
-                    }
-                }
+@Composable
+private fun CompactAspectSelector(
+    activeAspect: CombatAspect,
+    onSelectAspect: (CombatAspect) -> Unit
+) {
+    val activeAccent = when (activeAspect) {
+        CombatAspect.REAPER -> CrimsonEmber
+        CombatAspect.CHRONO -> SpectralCyan
+        CombatAspect.OBELISK -> MoltenAmber
+    }
+    Surface(
+        color = ObsidianSurface,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, BorderRune),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "БОЕВОЙ АСПЕКТ",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MistGray
+                )
+                Text(
+                    text = activeAspect.bonusSummaryRu,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = activeAccent,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
-        }
-
-        // Combat Aspect Selector (Diablo/Death's Door/Time Recoil styles)
-        item {
-            Text(
-                text = "БОЕВОЙ АСПЕКТ",
-                style = MaterialTheme.typography.labelLarge,
-                color = MistGray
-            )
-            Spacer(Modifier.height(8.dp))
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 CombatAspect.entries.forEach { aspect ->
-                    val equipped = profile.aspectEnum() == aspect
+                    val equipped = activeAspect == aspect
                     val accent = when (aspect) {
                         CombatAspect.REAPER -> CrimsonEmber
                         CombatAspect.CHRONO -> SpectralCyan
                         CombatAspect.OBELISK -> MoltenAmber
                     }
                     Surface(
-                        color = if (equipped) accent.copy(alpha = 0.14f) else ObsidianSurface,
-                        shape = RoundedCornerShape(14.dp),
+                        color = if (equipped) accent.copy(alpha = 0.22f) else CharcoalStone,
+                        shape = RoundedCornerShape(10.dp),
                         border = BorderStroke(
                             width = if (equipped) 1.5.dp else 1.dp,
                             color = if (equipped) accent else BorderRune
                         ),
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .weight(1f)
+                            .height(44.dp)
                             .clickable { onSelectAspect(aspect) }
                             .testTag("aspect_card_${aspect.name.lowercase()}")
                     ) {
                         Row(
-                            modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            modifier = Modifier.padding(horizontal = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
                         ) {
                             Icon(
                                 imageVector = when (aspect) {
@@ -615,30 +798,19 @@ private fun CitadelTabContent(
                                     CombatAspect.CHRONO -> Icons.Filled.Timelapse
                                     CombatAspect.OBELISK -> Icons.Filled.Shield
                                 },
-                                contentDescription = null,
+                                contentDescription = aspect.titleRu,
                                 tint = accent,
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.size(15.dp)
                             )
-                            Spacer(Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = aspect.titleRu,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = ParchmentIvory
-                                )
-                                Text(
-                                    text = aspect.bonusSummaryRu,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = accent
-                                )
-                            }
-                            if (equipped) {
-                                Text(
-                                    text = "АКТИВЕН",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = accent
-                                )
-                            }
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = aspect.titleRu,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (equipped) FontWeight.Bold else FontWeight.Medium,
+                                color = if (equipped) ParchmentIvory else MistGray,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                     }
                 }
@@ -648,120 +820,107 @@ private fun CitadelTabContent(
 }
 
 @Composable
-private fun ForgeTabContent(
-    profile: WardenProfile,
-    onUpgradeTalent: (TalentType) -> Unit
+private fun CompactSkinSelector(
+    selectedSkin: SentrySkin,
+    onSelectSkin: (SentrySkin) -> Unit
 ) {
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-        modifier = Modifier.fillMaxSize()
+    Surface(
+        color = ObsidianSurface,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, BorderRune),
+        modifier = Modifier.fillMaxWidth()
     ) {
-        item {
-            Column {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 Text(
-                    text = "Кузница Рун",
-                    style = MaterialTheme.typography.headlineLarge,
-                    color = ParchmentIvory
-                )
-                Text(
-                    text = "Закаляйте клинок, Хроно-ядро и рунических стражей за Осколки Пепла.",
-                    style = MaterialTheme.typography.bodyMedium,
+                    text = "ОБЛИК БАШЕН",
+                    style = MaterialTheme.typography.labelMedium,
                     color = MistGray
                 )
+                Text(
+                    text = "${selectedSkin.titleRu} (${selectedSkin.subtitleRu})",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MoltenAmber
+                )
             }
-        }
-
-        items(TalentType.entries) { talent ->
-            val level = profile.talentLevel(talent)
-            val isMax = level >= talent.maxLevel
-            val cost = talent.upgradeCost(level)
-            val canAfford = !isMax && profile.ashShards >= cost
-            val accent = when (talent) {
-                TalentType.BLADE -> CrimsonEmber
-                TalentType.CHRONO -> SpectralCyan
-                TalentType.WARD -> MoltenAmber
-                TalentType.VITALITY -> JadeSoul
-            }
-
-            Surface(
-                color = CharcoalStone,
-                shape = RoundedCornerShape(16.dp),
-                border = BorderStroke(1.dp, BorderRune),
-                modifier = Modifier.fillMaxWidth()
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = talent.titleRu,
-                                style = MaterialTheme.typography.titleLarge,
-                                color = ParchmentIvory
-                            )
-                            Text(
-                                text = talent.subtitleRu,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MistGray
-                            )
-                        }
-                        Surface(
-                            color = ObsidianSurface,
-                            shape = RoundedCornerShape(8.dp),
-                            border = BorderStroke(1.dp, accent.copy(alpha = 0.5f))
-                        ) {
-                            Text(
-                                text = "УР. $level/${talent.maxLevel}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = accent,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            )
-                        }
+                SentrySkin.entries.forEach { skin ->
+                    val active = selectedSkin == skin
+                    val swatch = when (skin) {
+                        SentrySkin.RUNIC -> MoltenAmber
+                        SentrySkin.INFERNAL -> CrimsonEmber
+                        SentrySkin.GLACIAL -> SpectralCyan
+                        SentrySkin.VOID -> ChronoViolet
                     }
-
-                    Spacer(Modifier.height(10.dp))
-                    LinearProgressIndicator(
-                        progress = { level.toFloat() / talent.maxLevel.toFloat() },
-                        color = accent,
-                        trackColor = ObsidianSurface,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(6.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                    )
-                    Spacer(Modifier.height(12.dp))
-
-                    Button(
-                        onClick = { onUpgradeTalent(talent) },
-                        enabled = canAfford,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = accent,
-                            contentColor = ObsidianVoid,
-                            disabledContainerColor = AshSlate,
-                            disabledContentColor = MistGray
-                        ),
+                    Surface(
+                        color = if (active) swatch.copy(alpha = 0.22f) else CharcoalStone,
                         shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(
+                            width = if (active) 1.5.dp else 1.dp,
+                            color = if (active) swatch else BorderRune
+                        ),
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("upgrade_${talent.name.lowercase()}_button")
+                            .weight(1f)
+                            .height(42.dp)
+                            .clickable { onSelectSkin(skin) }
+                            .testTag("skin_chip_${skin.name.lowercase()}")
                     ) {
-                        Icon(Icons.Filled.Upgrade, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = if (isMax) "МАКСИМАЛЬНЫЙ УРОВЕНЬ" else "УЛУЧШИТЬ • $cost ОСКОЛКОВ",
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Row(
+                            modifier = Modifier.padding(horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(swatch)
+                            )
+                            Spacer(Modifier.width(4.dp))
+                            Text(
+                                text = skin.titleRu,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal,
+                                color = if (active) ParchmentIvory else MistGray,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
         }
     }
 }
+
+@Composable
+private fun CompactMetricChip(label: String, value: String, color: Color, modifier: Modifier = Modifier) {
+    Surface(
+        color = ObsidianSurface,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(1.dp, BorderRune),
+        modifier = modifier
+    ) {
+        Row(
+            modifier = Modifier.padding(vertical = 6.dp, horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Text(label, style = MaterialTheme.typography.labelSmall, color = MistGray, maxLines = 1)
+            Spacer(Modifier.width(5.dp))
+            Text(value, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold, color = color, maxLines = 1)
+        }
+    }
+}
+
 
 @Composable
 private fun ChronicleTabContent(
@@ -954,7 +1113,10 @@ private fun ChronicleTabContent(
 @Composable
 private fun ProfileTabContent(
     profile: WardenProfile,
+    avatar: WardenAvatarState,
+    totalPower: Int,
     isCloudBacked: Boolean,
+    onChangeAvatarClick: () -> Unit,
     onRename: (String) -> Unit,
     onExitOfflineMode: () -> Unit
 ) {
@@ -1018,47 +1180,82 @@ private fun ProfileTabContent(
                 border = BorderStroke(1.dp, BorderRune),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier.padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.img_warden_crest_1796322518121),
-                        contentDescription = profile.displayName,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(68.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                    )
-                    Spacer(Modifier.width(14.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = profile.displayName,
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = ParchmentIvory
-                        )
-                        Text(
-                            text = if (!userEmail.isNullOrBlank()) userEmail else "Локальное сохранение (без Google)",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MistGray,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "Мощь Хранителя: ${profile.powerRating()}",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MoltenAmber
-                        )
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .clickable(onClick = onChangeAvatarClick)
+                                .testTag("profile_avatar_picker_trigger")
+                        ) {
+                            WardenAvatarImage(
+                                avatar = avatar,
+                                displayName = profile.displayName,
+                                size = 72.dp,
+                                shape = RoundedCornerShape(16.dp)
+                            )
+                            Surface(
+                                color = MoltenAmber,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .size(24.dp)
+                                    .align(Alignment.BottomEnd)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CameraAlt,
+                                        contentDescription = "Сменить аватар",
+                                        tint = ObsidianVoid,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = profile.displayName,
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = ParchmentIvory
+                            )
+                            Text(
+                                text = if (!userEmail.isNullOrBlank()) userEmail else "Локальное сохранение (без Google)",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MistGray,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "Мощь Хранителя: $totalPower",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MoltenAmber
+                            )
+                        }
+                        IconButton(
+                            onClick = { showRenameDialog = true },
+                            modifier = Modifier.testTag("edit_warden_name_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = "Изменить имя",
+                                tint = MoltenAmber
+                            )
+                        }
                     }
-                    IconButton(
-                        onClick = { showRenameDialog = true },
-                        modifier = Modifier.testTag("edit_warden_name_button")
+
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = onChangeAvatarClick,
+                        border = BorderStroke(1.dp, SpectralCyan.copy(alpha = 0.65f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = SpectralCyan),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(42.dp)
+                            .testTag("change_avatar_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Filled.Edit,
-                            contentDescription = "Изменить имя",
-                            tint = MoltenAmber
-                        )
+                        Icon(Icons.Filled.CameraAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("СМЕНИТЬ АВАТАР / ИЗ ГАЛЕРЕИ", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold)
                     }
                 }
             }

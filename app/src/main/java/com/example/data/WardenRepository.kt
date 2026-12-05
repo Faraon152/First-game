@@ -99,7 +99,7 @@ class WardenRepository(
                 val payload = mapOf(
                     "userId" to uid,
                     "displayName" to safeName,
-                    "ashShards" to 90L,
+                    "ashShards" to 60L,
                     "bestWave" to 0L,
                     "bestScore" to 0L,
                     "totalKills" to 0L,
@@ -145,6 +145,28 @@ class WardenRepository(
             db.collection("users").document(uid).update(
                 mapOf(
                     fieldKey to nextLevel,
+                    "ashShards" to newShards,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    override suspend fun spendShards(amount: Long, currentProfile: WardenProfile): Result<Unit> {
+        val path = "users/$currentUserId"
+        return try {
+            val uid = requireUserId()
+            require(amount > 0L) { "Некорректная стоимость." }
+            require(currentProfile.ashShards >= amount) { "Недостаточно осколков пепла." }
+            val newShards = (currentProfile.ashShards - amount).coerceAtLeast(0L)
+            db.collection("users").document(uid).update(
+                mapOf(
                     "ashShards" to newShards,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )

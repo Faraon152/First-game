@@ -3,12 +3,17 @@ package com.example.ui.sanctuary
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.AvatarPreset
 import com.example.data.CombatAspect
 import com.example.data.ExpeditionRun
 import com.example.data.GAME_SECTORS
 import com.example.data.GameProgressRepository
 import com.example.data.SectorConfig
+import com.example.data.SentrySkin
+import com.example.data.SkillNodeDef
+import com.example.data.SkillTreeCodec
 import com.example.data.TalentType
+import com.example.data.WardenAvatarState
 import com.example.data.WardenProfile
 import com.example.game.RunSummary
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -30,12 +35,20 @@ sealed interface UiState<out T> {
 
 data class ActiveBattleSession(
     val sector: SectorConfig,
-    val profileSnapshot: WardenProfile
+    val profileSnapshot: WardenProfile,
+    val sentrySkin: SentrySkin = SentrySkin.RUNIC,
+    val skillRanks: Map<String, Int> = emptyMap()
 )
 
 class SanctuaryViewModel(
     private val repository: GameProgressRepository,
-    defaultDisplayName: String
+    defaultDisplayName: String,
+    initialSkin: SentrySkin = SentrySkin.RUNIC,
+    private val onSkinPersisted: (SentrySkin) -> Unit = {},
+    initialSkillRanks: Map<String, Int> = emptyMap(),
+    private val onSkillRanksPersisted: (Map<String, Int>) -> Unit = {},
+    initialAvatar: WardenAvatarState = WardenAvatarState(),
+    private val onAvatarPresetSelected: (AvatarPreset) -> WardenAvatarState = { WardenAvatarState(preset = it) }
 ) : ViewModel() {
 
     val isCloudBacked: Boolean = repository.isCloudBacked
@@ -77,6 +90,15 @@ class SanctuaryViewModel(
     private val _selectedSector = MutableStateFlow(GAME_SECTORS.first())
     val selectedSector: StateFlow<SectorConfig> = _selectedSector.asStateFlow()
 
+    private val _selectedSkin = MutableStateFlow(initialSkin)
+    val selectedSkin: StateFlow<SentrySkin> = _selectedSkin.asStateFlow()
+
+    private val _skillRanks = MutableStateFlow(initialSkillRanks)
+    val skillRanks: StateFlow<Map<String, Int>> = _skillRanks.asStateFlow()
+
+    private val _avatarState = MutableStateFlow(initialAvatar)
+    val avatarState: StateFlow<WardenAvatarState> = _avatarState.asStateFlow()
+
     private val _activeBattle = MutableStateFlow<ActiveBattleSession?>(null)
     val activeBattle: StateFlow<ActiveBattleSession?> = _activeBattle.asStateFlow()
 
@@ -95,8 +117,28 @@ class SanctuaryViewModel(
         _selectedSector.value = sector
     }
 
+    fun selectSentrySkin(skin: SentrySkin) {
+        _selectedSkin.value = skin
+        onSkinPersisted(skin)
+    }
+
+    fun selectAvatarPreset(preset: AvatarPreset) {
+        _avatarState.value = onAvatarPresetSelected(preset)
+        _actionStatusMessage.value = "Аватар обновлён: ${preset.titleRu}"
+    }
+
+    fun setGalleryAvatar(newState: WardenAvatarState) {
+        _avatarState.value = newState
+        _actionStatusMessage.value = "Аватар из галереи установлен!"
+    }
+
     fun startBattle(sector: SectorConfig, profile: WardenProfile) {
-        _activeBattle.value = ActiveBattleSession(sector = sector, profileSnapshot = profile)
+        _activeBattle.value = ActiveBattleSession(
+            sector = sector,
+            profileSnapshot = profile,
+            sentrySkin = _selectedSkin.value,
+            skillRanks = _skillRanks.value
+        )
     }
 
     fun endBattle() {
@@ -123,6 +165,38 @@ class SanctuaryViewModel(
                 }
                 .onFailure { err ->
                     _actionStatusMessage.value = err.localizedMessage ?: "Не удалось улучшить талант"
+                }
+        }
+    }
+
+    fun upgradeSkillNode(node: SkillNodeDef, currentProfile: WardenProfile) {
+        val currentMap = _skillRanks.value
+        if (!SkillTreeCodec.isNodeUnlocked(node, currentMap)) {
+            _actionStatusMessage.value = "Сначала изучите предыдущий узел ветви"
+            return
+        }
+        val currentRank = currentMap[node.id] ?: 0
+        if (currentRank >= node.maxRank) {
+            _actionStatusMessage.value = "Узел уже максимального ранга"
+            return
+        }
+        val cost = node.costForNextRank(currentRank)
+        if (currentProfile.ashShards < cost) {
+            _actionStatusMessage.value = "Недостаточно Осколков Пепла (нужно $cost)"
+            return
+        }
+        viewModelScope.launch {
+            repository.spendShards(cost, currentProfile)
+                .onSuccess {
+                    val nextMap = _skillRanks.value.toMutableMap().apply {
+                        put(node.id, currentRank + 1)
+                    }
+                    _skillRanks.value = nextMap
+                    onSkillRanksPersisted(nextMap)
+                    _actionStatusMessage.value = "${node.titleRu}: ранг ${currentRank + 1}/${node.maxRank}!"
+                }
+                .onFailure { err ->
+                    _actionStatusMessage.value = err.localizedMessage ?: "Не удалось улучшить узел древа"
                 }
         }
     }

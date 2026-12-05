@@ -108,4 +108,169 @@ class GameSimulationTest {
             assertEquals(EnemyKind.BOSS, boss?.kind)
         }
     }
+
+    @Test
+    fun bossHasMinimalKnockbackAndPowerUpsDoubleFireRate() {
+        val sector = GAME_SECTORS.first()
+        val sim = GameSimulation(sector, testProfile(), layoutSeed = 42L)
+        assertEquals(3, sim.tileModifiers.size)
+        assertTrue(sim.waveEnemiesRemainingToSpawn >= 12)
+
+        // Spawn boss at final wave and verify micro-knockback
+        sim.currentWave = sector.wavesCount
+        sim.waveEnemiesRemainingToSpawn = 1
+        sim.spawnTimer = 0f
+        sim.step(0.02f)
+        val boss = requireNotNull(sim.activeBoss())
+        val bossStartX = boss.x
+        sim.playerX = boss.x - 0.08f
+        sim.playerY = boss.y
+        sim.triggerPrimaryAttack()
+        assertTrue((boss.x - bossStartX) <= 0.013f)
+
+        // Rapid fire power-up cuts attack cooldown in half
+        sim.attackCooldown = 0f
+        sim.triggerPrimaryAttack()
+        val normalCd = sim.attackCooldown
+        sim.powerUpDrops.add(
+            com.example.game.PowerUpDrop(
+                id = 999,
+                type = com.example.game.PowerUpType.RAPID_FIRE,
+                x = 0.45f,
+                y = 0.45f
+            )
+        )
+        assertTrue(sim.tryCollectPowerUpAt(0.45f, 0.45f))
+        sim.attackCooldown = 0f
+        sim.triggerPrimaryAttack()
+        val boostedCd = sim.attackCooldown
+        assertTrue(boostedCd < normalCd * 0.6f)
+    }
+
+    @Test
+    fun wardenRespawnsIn15SecWithEnragedEnemiesAndProgressiveWaves() {
+        val sector = GAME_SECTORS.first()
+        val sim = GameSimulation(sector, testProfile(), layoutSeed = 99L)
+        val wave1Count = sim.waveEnemiesRemainingToSpawn
+        sim.enemies.clear()
+        // Advance to wave 4 and check strictly larger count
+        sim.currentWave = 3
+        sim.waveEnemiesRemainingToSpawn = 0
+        repeat(70) { sim.step(0.04f) }
+        assertEquals(4, sim.currentWave)
+        assertTrue(sim.waveEnemiesRemainingToSpawn > wave1Count)
+
+        // Spawn an enemy and kill the Warden
+        sim.autoFireEnabled = false
+        sim.spawnTimer = 0f
+        repeat(5) { sim.step(0.04f) }
+        val enemy = sim.enemies.first()
+        val normalHp = enemy.maxHp
+        enemy.x = 0.50f
+        sim.playerX = enemy.x - 0.02f
+        sim.playerY = enemy.y
+        sim.playerHp = 5f
+        enemy.attackCooldown = 0f
+        repeat(5) { sim.step(0.04f) }
+
+        assertTrue(sim.isWardenDead)
+        assertNull(sim.finishedSummary)
+        assertEquals(normalHp * 1.5f, enemy.maxHp, 0.5f)
+
+        // Tick until Warden respawns after 15 seconds (keep gate safe)
+        sim.gateHp = 9999f
+        var steps = 0
+        while (sim.isWardenDead && steps < 420) {
+            sim.step(0.04f)
+            steps++
+        }
+        assertFalse(sim.isWardenDead)
+        assertTrue(sim.playerHp >= sim.playerMaxHp - 25f)
+    }
+
+    @Test
+    fun skillTreeHas21NodesAndEnforcesPrerequisitesAndCodec() {
+        assertEquals(21, com.example.data.SKILL_TREE_NODES.size)
+        val core = com.example.data.SkillTreeCodec.nodeById("core_awakening")
+        val bladeEdge = com.example.data.SkillTreeCodec.nodeById("blade_edge")
+        val wardMagnet = com.example.data.SkillTreeCodec.nodeById("ward_magnet")
+        assertNotNull(core)
+        assertNotNull(bladeEdge)
+        assertNotNull(wardMagnet)
+
+        val emptyRanks = emptyMap<String, Int>()
+        assertTrue(com.example.data.SkillTreeCodec.isNodeUnlocked(core!!, emptyRanks))
+        assertFalse(com.example.data.SkillTreeCodec.isNodeUnlocked(bladeEdge!!, emptyRanks))
+
+        val withCore = mapOf("core_awakening" to 1, "ward_blueprint" to 1, "ward_magnet" to 2)
+        assertTrue(com.example.data.SkillTreeCodec.isNodeUnlocked(bladeEdge, withCore))
+        assertTrue(com.example.data.SkillTreeCodec.isNodeUnlocked(wardMagnet!!, withCore))
+        assertEquals(4, com.example.data.SkillTreeCodec.totalInvestedRanks(withCore))
+
+        val encoded = com.example.data.SkillTreeCodec.encode(withCore)
+        val decoded = com.example.data.SkillTreeCodec.decode(encoded)
+        assertEquals(withCore, decoded)
+    }
+
+    @Test
+    fun enlargedCollectionRadiusPullsDistantOrbsAndScalesWithMagnetSkill() {
+        val sector = GAME_SECTORS.first()
+        val baseSim = GameSimulation(sector, testProfile(), layoutSeed = 11L)
+        assertTrue(baseSim.orbMagnetRadius >= 0.30f)
+        assertTrue(baseSim.orbPickupRadius >= 0.075f)
+
+        val magnetSim = GameSimulation(
+            sector = sector,
+            profile = testProfile(),
+            skillRanks = mapOf("core_awakening" to 1, "ward_blueprint" to 1, "ward_magnet" to 3),
+            layoutSeed = 11L
+        )
+        assertTrue(magnetSim.orbMagnetRadius > baseSim.orbMagnetRadius)
+        assertTrue(magnetSim.orbPickupRadius > baseSim.orbPickupRadius)
+
+        val initialEssence = baseSim.essence
+        baseSim.orbs.add(
+            com.example.game.EssenceOrb(
+                id = 777,
+                x = baseSim.playerX + 0.24f,
+                y = baseSim.playerY,
+                amount = 12,
+                healsPlayer = false
+            )
+        )
+        repeat(25) { baseSim.step(0.03f) }
+        assertTrue(baseSim.essence >= initialEssence + 12)
+        assertTrue(baseSim.orbs.none { it.id == 777 })
+    }
+
+    @Test
+    fun skillTreeModifiersApplyAndLevelRewardsAreReduced() {
+        val sector = GAME_SECTORS.first()
+        val baseSim = GameSimulation(sector, testProfile(), layoutSeed = 7L)
+        val skilledSim = GameSimulation(
+            sector = sector,
+            profile = testProfile(),
+            skillRanks = mapOf(
+                "core_awakening" to 2,
+                "ward_blueprint" to 1,
+                "ward_start" to 2,
+                "vit_gate" to 2,
+                "vit_respawn" to 2
+            ),
+            layoutSeed = 7L
+        )
+        assertEquals(baseSim.essence + 2 * 10 + 2 * 18, skilledSim.essence)
+        assertEquals(baseSim.gateMaxHp + 2 * 45f, skilledSim.gateMaxHp, 0.1f)
+        assertEquals(12f, skilledSim.wardenRespawnDuration, 0.01f)
+
+        // Verify lower post-run Ash Shards payout
+        baseSim.kills = 12
+        baseSim.currentWave = 3
+        baseSim.gateHp = 0f
+        baseSim.step(0.02f)
+        val summary = baseSim.finishedSummary
+        assertNotNull(summary)
+        assertTrue((summary?.shardsEarned ?: 999) < 40)
+    }
 }
+

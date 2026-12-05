@@ -16,8 +16,8 @@ android {
     applicationId = "com.aistudio.chronogate.krmvxq"
     minSdk = 24
     targetSdk = 36
-    versionCode = 2
-    versionName = "1.1"
+    versionCode = 3
+    versionName = "1.2"
 
     val hasGoogleServices = file("google-services.json").exists()
     buildConfigField("boolean", "CLOUD_AUTH_ENABLED", hasGoogleServices.toString())
@@ -108,7 +108,7 @@ dependencies {
   // implementation(libs.androidx.navigation.compose)
   implementation(libs.androidx.room.ktx)
   implementation(libs.androidx.room.runtime)
-  // implementation(libs.coil.compose)
+  implementation(libs.coil.compose)
   // implementation(libs.converter.moshi)
   // implementation(libs.firebase.ai)
   implementation(libs.firebase.firestore)

@@ -19,8 +19,11 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.auth.AuthScreen
 import com.example.auth.authStateFlow
+import com.example.data.AvatarStorage
 import com.example.data.LocalRoomRepository
 import com.example.data.SectorConfig
+import com.example.data.SentrySkin
+import com.example.data.SkillTreeStorage
 import com.example.data.WardenProfile
 import com.example.data.WardenRepository
 import com.example.data.WardenRoomDatabase
@@ -49,6 +52,8 @@ class MainActivity : ComponentActivity() {
 
 private const val PREFS_ENTRY = "vrata_entry_prefs"
 private const val KEY_OFFLINE_MODE = "offline_mode_enabled"
+private const val KEY_SENTRY_SKIN = "selected_sentry_skin"
+private const val KEY_ABILITY_HINT_SHOWN = "ability_hint_shown"
 
 @Composable
 fun AppNavigation() {
@@ -120,6 +125,10 @@ private fun AuthenticatedGameRoot(
     defaultDisplayName: String,
     onExitOfflineMode: () -> Unit
 ) {
+    val context = LocalContext.current
+    val prefs = remember(context) {
+        context.getSharedPreferences(PREFS_ENTRY, Context.MODE_PRIVATE)
+    }
     val sanctuaryViewModel: SanctuaryViewModel = viewModel(
         key = "${sessionKey}_${useCloud}",
         factory = viewModelFactory {
@@ -134,9 +143,24 @@ private fun AuthenticatedGameRoot(
                 } else {
                     LocalRoomRepository(WardenRoomDatabase.getInstance(app).gameDao())
                 }
+                val savedSkin = SentrySkin.fromRaw(prefs.getString(KEY_SENTRY_SKIN, null))
+                val savedSkillRanks = SkillTreeStorage.load(prefs, sessionKey)
+                val savedAvatar = AvatarStorage.loadAvatar(prefs, sessionKey)
                 SanctuaryViewModel(
                     repository = repo,
-                    defaultDisplayName = defaultDisplayName
+                    defaultDisplayName = defaultDisplayName,
+                    initialSkin = savedSkin,
+                    onSkinPersisted = { skin ->
+                        prefs.edit().putString(KEY_SENTRY_SKIN, skin.name).apply()
+                    },
+                    initialSkillRanks = savedSkillRanks,
+                    onSkillRanksPersisted = { ranks ->
+                        SkillTreeStorage.save(prefs, sessionKey, ranks)
+                    },
+                    initialAvatar = savedAvatar,
+                    onAvatarPresetSelected = { preset ->
+                        AvatarStorage.selectPreset(prefs, sessionKey, preset)
+                    }
                 )
             }
         }
@@ -145,9 +169,18 @@ private fun AuthenticatedGameRoot(
     val battle by sanctuaryViewModel.activeBattle.collectAsStateWithLifecycle()
     val currentBattle = battle
     if (currentBattle != null) {
+        val showAbilityHint = remember(currentBattle) {
+            !prefs.getBoolean(KEY_ABILITY_HINT_SHOWN, false)
+        }
         GameArenaScreen(
             sector = currentBattle.sector,
             profile = currentBattle.profileSnapshot,
+            sentrySkin = currentBattle.sentrySkin,
+            skillRanks = currentBattle.skillRanks,
+            showAbilityHint = showAbilityHint,
+            onDismissAbilityHint = {
+                prefs.edit().putBoolean(KEY_ABILITY_HINT_SHOWN, true).apply()
+            },
             onRunFinished = { summary ->
                 sanctuaryViewModel.recordRun(
                     currentProfile = currentBattle.profileSnapshot,
@@ -164,6 +197,12 @@ private fun AuthenticatedGameRoot(
             viewModel = sanctuaryViewModel,
             onLaunchExpedition = { sector, profile ->
                 sanctuaryViewModel.startBattle(sector = sector, profile = profile)
+            },
+            onPickGalleryAvatar = { uri ->
+                val updated = AvatarStorage.saveGalleryPhoto(context, prefs, sessionKey, uri)
+                if (updated != null) {
+                    sanctuaryViewModel.setGalleryAvatar(updated)
+                }
             },
             onExitOfflineMode = onExitOfflineMode
         )

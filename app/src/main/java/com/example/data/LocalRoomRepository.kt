@@ -26,7 +26,7 @@ class LocalRoomRepository(
                     LocalProfileEntity(
                         uid = LocalProfileEntity.LOCAL_WARDEN_ID,
                         displayName = defaultDisplayName.trim().ifBlank { "Хранитель Врат" }.take(40),
-                        ashShards = 90L,
+                        ashShards = 60L,
                         createdAtMillis = now,
                         updatedAtMillis = now
                     )
@@ -58,6 +58,25 @@ class LocalRoomRepository(
                 TalentType.VITALITY -> entity.copy(vitalityLevel = nextLevel, ashShards = newShards, updatedAtMillis = System.currentTimeMillis())
             }
             dao.upsertProfile(updated)
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+
+    override suspend fun spendShards(amount: Long, currentProfile: WardenProfile): Result<Unit> =
+        try {
+            require(amount > 0L) { "Некорректная стоимость." }
+            require(currentProfile.ashShards >= amount) { "Недостаточно осколков пепла." }
+            val entity = dao.getProfileOnce() ?: LocalProfileEntity()
+            val newShards = (entity.ashShards - amount).coerceAtLeast(0L)
+            dao.upsertProfile(
+                entity.copy(
+                    ashShards = newShards,
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            )
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
