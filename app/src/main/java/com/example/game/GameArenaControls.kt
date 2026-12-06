@@ -24,12 +24,14 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.CutCornerShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AcUnit
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
@@ -52,26 +54,36 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import com.example.data.DeckCard
 import com.example.data.DeckCodec
 import com.example.data.SentryType
+import com.example.data.StoryStageMechanic
 import com.example.data.TacticalItemType
 import com.example.ui.theme.AshSlate
 import com.example.ui.theme.BorderRune
@@ -87,12 +99,16 @@ import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.ParchmentIvory
 import com.example.ui.theme.SpectralCyan
 
+internal val HudPanelShape = CutCornerShape(8.dp)
+internal val HudCardShape = CutCornerShape(topStart = 9.dp, bottomEnd = 9.dp, topEnd = 3.dp, bottomStart = 3.dp)
+internal val HudCrestShape = CutCornerShape(6.dp)
+
 @Composable
 internal fun ActiveBuffBadge(text: String, color: Color) {
     Surface(
-        color = ObsidianVoid.copy(alpha = 0.85f),
-        shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(1.dp, color.copy(alpha = 0.85f))
+        color = ObsidianVoid.copy(alpha = 0.88f),
+        shape = HudCrestShape,
+        border = BorderStroke(1.2.dp, color.copy(alpha = 0.85f))
     ) {
         Text(
             text = text,
@@ -114,7 +130,7 @@ internal fun formatBattleDuration(totalSec: Int): String {
 internal fun SummaryStatBox(label: String, value: String, color: Color, modifier: Modifier = Modifier) {
     Surface(
         color = ObsidianSurface,
-        shape = RoundedCornerShape(10.dp),
+        shape = HudPanelShape,
         border = BorderStroke(1.dp, BorderRune),
         modifier = modifier
     ) {
@@ -183,12 +199,12 @@ internal fun BossHealthBanner(
     val phaseTag = if (activeBosses.size > 1) " • x${activeBosses.size}" else ""
 
     Surface(
-        color = ObsidianVoid.copy(alpha = 0.54f),
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, CrimsonEmber.copy(alpha = 0.68f)),
+        color = ObsidianVoid.copy(alpha = 0.72f),
+        shape = HudPanelShape,
+        border = BorderStroke(1.3.dp, CrimsonEmber.copy(alpha = 0.80f)),
         modifier = modifier
-            .widthIn(max = if (compact) 280.dp else 320.dp)
-            .fillMaxWidth(if (compact) 0.55f else 0.78f)
+            .widthIn(max = if (compact) 285.dp else 330.dp)
+            .fillMaxWidth(if (compact) 0.56f else 0.78f)
     ) {
         Column(
             modifier = Modifier.padding(horizontal = 10.dp, vertical = if (compact) 4.dp else 6.dp),
@@ -221,25 +237,17 @@ internal fun BossHealthBanner(
                 animationSpec = tween(durationMillis = 150),
                 label = "bossHpBar"
             )
-            LinearProgressIndicator(
-                progress = { animatedBossHp },
+            RunicSegmentedBar(
+                progress = animatedBossHp,
                 color = CrimsonEmber,
-                trackColor = AshSlate,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(5.dp)
-                    .clip(RoundedCornerShape(3.dp))
+                heightDp = 6
             )
             if (totalMaxShield > 0f && totalShield > 0f) {
                 Spacer(Modifier.height(2.dp))
-                LinearProgressIndicator(
-                    progress = { (totalShield / totalMaxShield).coerceIn(0f, 1f) },
+                RunicSegmentedBar(
+                    progress = (totalShield / totalMaxShield).coerceIn(0f, 1f),
                     color = SpectralCyan,
-                    trackColor = AshSlate,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .clip(RoundedCornerShape(2.dp))
+                    heightDp = 4
                 )
             }
         }
@@ -247,13 +255,63 @@ internal fun BossHealthBanner(
 }
 
 @Composable
+private fun RunicSegmentedBar(
+    progress: Float,
+    color: Color,
+    heightDp: Int,
+    modifier: Modifier = Modifier
+) {
+    val clamped = progress.coerceIn(0f, 1f)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(heightDp.dp)
+            .clip(RoundedCornerShape(2.dp))
+            .background(ObsidianVoid)
+            .drawBehind {
+                // Engraved border highlight
+                drawRect(color = BorderRune.copy(alpha = 0.65f))
+                drawRect(
+                    color = ObsidianVoid,
+                    topLeft = Offset(1f, 1f),
+                    size = androidx.compose.ui.geometry.Size(
+                        (size.width - 2f).coerceAtLeast(0f),
+                        (size.height - 2f).coerceAtLeast(0f)
+                    )
+                )
+                if (clamped > 0.01f) {
+                    val fillW = (size.width - 2f) * clamped
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            colors = listOf(color.copy(alpha = 0.95f), color.copy(alpha = 0.68f))
+                        ),
+                        topLeft = Offset(1f, 1f),
+                        size = androidx.compose.ui.geometry.Size(fillW.coerceAtLeast(0f), (size.height - 2f).coerceAtLeast(0f))
+                    )
+                }
+                // Subtle rune notches dividing gauge into 4 quarters
+                for (q in 1..3) {
+                    val nx = size.width * (q / 4f)
+                    drawLine(
+                        color = ObsidianVoid.copy(alpha = 0.72f),
+                        start = Offset(nx, 0f),
+                        end = Offset(nx, size.height),
+                        strokeWidth = 1.5f
+                    )
+                }
+            }
+    )
+}
+
+@Composable
 internal fun TopCombatHud(
     tick: Int,
     sim: GameSimulation,
-    doubleSpeed: Boolean,
+    speedMultiplier: Int,
     soundEnabled: Boolean,
     isLandscape: Boolean,
-    onToggleSpeed: () -> Unit,
+    onToggleSpeed1or2: () -> Unit,
+    onSelectSpeed: (Int) -> Unit,
     onToggleSound: () -> Unit,
     onPauseClick: () -> Unit,
     onExitMenuClick: () -> Unit
@@ -265,26 +323,36 @@ internal fun TopCombatHud(
     val respawnSecLeft = (sim.playerRespawnTimer.toInt() + 1).coerceIn(1, 15)
 
     Surface(
-        color = ObsidianSurface,
-        modifier = Modifier.fillMaxWidth()
+        color = Color(0xFF0E1018),
+        border = BorderStroke(1.dp, BorderRune.copy(alpha = 0.85f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .drawBehind {
+                drawLine(
+                    color = MoltenAmber.copy(alpha = 0.42f),
+                    start = Offset(0f, size.height - 1f),
+                    end = Offset(size.width, size.height - 1f),
+                    strokeWidth = 1.5f
+                )
+            }
     ) {
         if (isLandscape) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Text("В ${sim.currentWave}/${sim.sector.wavesCount}", style = MaterialTheme.typography.labelMedium, color = MoltenAmber)
-                    Text("ЭСС:${sim.essence}", style = MaterialTheme.typography.labelMedium, color = SpectralCyan)
-                    Text("${sim.score}", style = MaterialTheme.typography.labelMedium, color = ParchmentIvory)
+                    HudCounterBadge("В ${sim.currentWave}/${sim.sector.wavesCount}", MoltenAmber)
+                    HudCounterBadge("ЭСС ${sim.essence}", SpectralCyan)
+                    HudCounterBadge("${sim.score}", ParchmentIvory)
                     if (sim.comboCount >= 2) {
-                        Text("x${sim.comboCount}", style = MaterialTheme.typography.labelMedium, color = EmberGlow)
+                        HudCounterBadge("x${sim.comboCount}", EmberGlow)
                     }
                 }
 
@@ -317,49 +385,39 @@ internal fun TopCombatHud(
                     )
                 }
 
-                SpeedToggleChip(doubleSpeed = doubleSpeed, compact = true, onClick = onToggleSpeed)
+                SpeedToggleChip(
+                    speedMultiplier = speedMultiplier,
+                    compact = true,
+                    onTap = onToggleSpeed1or2,
+                    onSelectSpeed = onSelectSpeed
+                )
 
-                IconButton(
+                HudSquareIconButton(
+                    icon = if (soundEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
+                    contentDescription = if (soundEnabled) "Выключить звук" else "Включить звук",
+                    tint = if (soundEnabled) SpectralCyan else MistGray,
+                    sizeDp = 32,
                     onClick = onToggleSound,
-                    modifier = Modifier
-                        .size(34.dp)
-                        .testTag("hud_sound_toggle_button")
-                ) {
-                    Icon(
-                        imageVector = if (soundEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
-                        contentDescription = if (soundEnabled) "Выключить звук" else "Включить звук",
-                        tint = if (soundEnabled) SpectralCyan else MistGray,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
+                    modifier = Modifier.testTag("hud_sound_toggle_button")
+                )
 
-                IconButton(
+                HudSquareIconButton(
+                    icon = Icons.Filled.Home,
+                    contentDescription = "Выйти в меню",
+                    tint = MoltenAmber,
+                    sizeDp = 32,
                     onClick = onExitMenuClick,
-                    modifier = Modifier
-                        .size(34.dp)
-                        .testTag("hud_exit_menu_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Home,
-                        contentDescription = "Выйти в меню",
-                        tint = MoltenAmber,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
+                    modifier = Modifier.testTag("hud_exit_menu_button")
+                )
 
-                IconButton(
+                HudSquareIconButton(
+                    icon = Icons.Filled.Pause,
+                    contentDescription = "Пауза",
+                    tint = ParchmentIvory,
+                    sizeDp = 32,
                     onClick = onPauseClick,
-                    modifier = Modifier
-                        .size(34.dp)
-                        .testTag("pause_battle_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Pause,
-                        contentDescription = "Пауза",
-                        tint = ParchmentIvory,
-                        modifier = Modifier.size(19.dp)
-                    )
-                }
+                    modifier = Modifier.testTag("pause_battle_button")
+                )
             }
         } else {
             Column(
@@ -372,65 +430,56 @@ internal fun TopCombatHud(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("В ${sim.currentWave}/${sim.sector.wavesCount}", style = MaterialTheme.typography.labelLarge, color = MoltenAmber)
-                        Spacer(Modifier.width(8.dp))
-                        Text("ЭСС: ${sim.essence}", style = MaterialTheme.typography.labelLarge, color = SpectralCyan)
-                        Spacer(Modifier.width(8.dp))
-                        Text("${sim.score}", style = MaterialTheme.typography.labelLarge, color = ParchmentIvory)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        HudCounterBadge("В ${sim.currentWave}/${sim.sector.wavesCount}", MoltenAmber)
+                        HudCounterBadge("ЭСС ${sim.essence}", SpectralCyan)
+                        HudCounterBadge("${sim.score}", ParchmentIvory)
                         if (sim.comboCount >= 2) {
-                            Spacer(Modifier.width(6.dp))
-                            Text("x${sim.comboCount}", style = MaterialTheme.typography.labelLarge, color = EmberGlow)
+                            HudCounterBadge("x${sim.comboCount}", EmberGlow)
                         }
                     }
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        SpeedToggleChip(doubleSpeed = doubleSpeed, compact = false, onClick = onToggleSpeed)
-                        IconButton(
+                        SpeedToggleChip(
+                            speedMultiplier = speedMultiplier,
+                            compact = false,
+                            onTap = onToggleSpeed1or2,
+                            onSelectSpeed = onSelectSpeed
+                        )
+                        HudSquareIconButton(
+                            icon = if (soundEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
+                            contentDescription = if (soundEnabled) "Выключить звук" else "Включить звук",
+                            tint = if (soundEnabled) SpectralCyan else MistGray,
+                            sizeDp = 36,
                             onClick = onToggleSound,
-                            modifier = Modifier
-                                .size(40.dp)
-                                .testTag("hud_sound_toggle_button")
-                        ) {
-                            Icon(
-                                imageVector = if (soundEnabled) Icons.AutoMirrored.Filled.VolumeUp else Icons.AutoMirrored.Filled.VolumeOff,
-                                contentDescription = if (soundEnabled) "Выключить звук" else "Включить звук",
-                                tint = if (soundEnabled) SpectralCyan else MistGray,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        IconButton(
+                            modifier = Modifier.testTag("hud_sound_toggle_button")
+                        )
+                        HudSquareIconButton(
+                            icon = Icons.Filled.Home,
+                            contentDescription = "Выйти в меню",
+                            tint = MoltenAmber,
+                            sizeDp = 36,
                             onClick = onExitMenuClick,
-                            modifier = Modifier
-                                .size(40.dp)
-                                .testTag("hud_exit_menu_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Home,
-                                contentDescription = "Выйти в меню",
-                                tint = MoltenAmber,
-                                modifier = Modifier.size(21.dp)
-                            )
-                        }
-                        IconButton(
+                            modifier = Modifier.testTag("hud_exit_menu_button")
+                        )
+                        HudSquareIconButton(
+                            icon = Icons.Filled.Pause,
+                            contentDescription = "Пауза",
+                            tint = ParchmentIvory,
+                            sizeDp = 36,
                             onClick = onPauseClick,
-                            modifier = Modifier
-                                .size(40.dp)
-                                .testTag("pause_battle_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Pause,
-                                contentDescription = "Пауза",
-                                tint = ParchmentIvory
-                            )
-                        }
+                            modifier = Modifier.testTag("pause_battle_button")
+                        )
                     }
                 }
 
-                Spacer(Modifier.height(4.dp))
+                Spacer(Modifier.height(5.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -465,33 +514,173 @@ internal fun TopCombatHud(
 }
 
 @Composable
-private fun SpeedToggleChip(doubleSpeed: Boolean, compact: Boolean, onClick: () -> Unit) {
+private fun HudCounterBadge(text: String, accent: Color) {
     Surface(
-        color = if (doubleSpeed) MoltenAmber else AshSlate,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, if (doubleSpeed) MoltenAmber else BorderRune),
-        modifier = Modifier
-            .height(if (compact) 32.dp else 36.dp)
-            .clickable(onClick = onClick)
-            .testTag("speed_toggle_button")
+        color = CharcoalStone,
+        shape = HudCrestShape,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.48f))
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = if (compact) 7.dp else 9.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.Bold,
+            color = accent,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+        )
+    }
+}
+
+@Composable
+private fun HudSquareIconButton(
+    icon: ImageVector,
+    contentDescription: String,
+    tint: Color,
+    sizeDp: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = CharcoalStone,
+        shape = HudCrestShape,
+        border = BorderStroke(1.dp, BorderRune),
+        modifier = modifier
+            .size(sizeDp.dp)
+            .clickable(onClick = onClick)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
             Icon(
-                imageVector = Icons.Filled.FastForward,
-                contentDescription = if (doubleSpeed) "Скорость x2" else "Скорость x1",
-                tint = if (doubleSpeed) ObsidianVoid else MistGray,
-                modifier = Modifier.size(14.dp)
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size((sizeDp * 0.54f).dp)
             )
-            Spacer(Modifier.width(3.dp))
-            Text(
-                text = if (doubleSpeed) "x2" else "x1",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.Bold,
-                color = if (doubleSpeed) ObsidianVoid else ParchmentIvory
-            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SpeedToggleChip(
+    speedMultiplier: Int,
+    compact: Boolean,
+    onTap: () -> Unit,
+    onSelectSpeed: (Int) -> Unit
+) {
+    var menuExpanded by remember { mutableStateOf(false) }
+    val boosted = speedMultiplier > 1
+    val chipColor = when {
+        speedMultiplier >= 4 -> EmberGlow
+        speedMultiplier >= 2 -> MoltenAmber
+        else -> CharcoalStone
+    }
+
+    Box {
+        Surface(
+            color = chipColor,
+            shape = HudCrestShape,
+            border = BorderStroke(1.2.dp, if (boosted) MoltenAmber else BorderRune),
+            modifier = Modifier
+                .height(if (compact) 32.dp else 36.dp)
+                .combinedClickable(
+                    onClick = onTap,
+                    onLongClick = { menuExpanded = true }
+                )
+                .testTag("speed_toggle_button")
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = if (compact) 7.dp else 9.dp, vertical = 2.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Filled.FastForward,
+                        contentDescription = "Скорость x$speedMultiplier (удерживайте для x3-x5)",
+                        tint = if (boosted) ObsidianVoid else MistGray,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Spacer(Modifier.width(2.dp))
+                    Text(
+                        text = "x$speedMultiplier",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = if (boosted) ObsidianVoid else ParchmentIvory
+                    )
+                    Icon(
+                        imageVector = Icons.Filled.ArrowDropDown,
+                        contentDescription = null,
+                        tint = if (boosted) ObsidianVoid.copy(alpha = 0.8f) else MistGray,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    for (dot in 1..3) {
+                        Box(
+                            modifier = Modifier
+                                .size(2.5.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (boosted) ObsidianVoid.copy(alpha = 0.55f) else MoltenAmber.copy(alpha = 0.65f)
+                                )
+                        )
+                    }
+                }
+            }
+        }
+
+        if (menuExpanded) {
+            Popup(
+                alignment = Alignment.TopCenter,
+                offset = IntOffset(0, if (compact) 84 else 96),
+                onDismissRequest = { menuExpanded = false },
+                properties = PopupProperties(focusable = true)
+            ) {
+                Surface(
+                    color = ObsidianVoid.copy(alpha = 0.96f),
+                    shape = HudPanelShape,
+                    border = BorderStroke(1.5.dp, MoltenAmber)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "ТЕМП БОЯ",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 9.sp,
+                            color = MistGray
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            listOf(1, 2, 3, 4, 5).forEach { mult ->
+                                val isCurr = speedMultiplier == mult
+                                Surface(
+                                    color = if (isCurr) MoltenAmber else CharcoalStone,
+                                    shape = HudCrestShape,
+                                    border = BorderStroke(1.dp, if (isCurr) ParchmentIvory else BorderRune),
+                                    modifier = Modifier
+                                        .size(width = 36.dp, height = 34.dp)
+                                        .clickable {
+                                            onSelectSpeed(mult)
+                                            menuExpanded = false
+                                        }
+                                        .testTag("speed_option_$mult")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Text(
+                                            text = "x$mult",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold,
+                                            color = if (isCurr) ObsidianVoid else ParchmentIvory
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -514,19 +703,15 @@ private fun HudBar(
             text = label,
             style = MaterialTheme.typography.labelSmall,
             fontSize = if (compact) 10.sp else 11.sp,
-            color = if (color == CrimsonEmber) CrimsonEmber else MistGray,
+            color = if (color == CrimsonEmber) CrimsonEmber else ParchmentIvory.copy(alpha = 0.85f),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
-        Spacer(Modifier.height(if (compact) 1.dp else 2.dp))
-        LinearProgressIndicator(
-            progress = { animatedProgress },
+        Spacer(Modifier.height(if (compact) 2.dp else 3.dp))
+        RunicSegmentedBar(
+            progress = animatedProgress,
             color = color,
-            trackColor = AshSlate,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(if (compact) 4.dp else 5.dp)
-                .clip(RoundedCornerShape(3.dp))
+            heightDp = if (compact) 5 else 6
         )
     }
 }
@@ -539,8 +724,10 @@ internal fun RightVerticalTacticalDock(
     autoFire: Boolean,
     selectedSentry: SentryType?,
     selectedItem: TacticalItemType?,
+    selectedConveyorUid: Int?,
     reclaimMode: Boolean,
     onSelectCard: (DeckCard) -> Unit,
+    onSelectConveyorEntry: (ConveyorCardEntry) -> Unit,
     onToggleReclaim: () -> Unit,
     onAttack: () -> Unit,
     onSetAutoFire: (Boolean) -> Unit,
@@ -550,12 +737,14 @@ internal fun RightVerticalTacticalDock(
     @Suppress("UNUSED_EXPRESSION")
     tick
     val cards = deckCardIds.mapNotNull { DeckCodec.cardById(it) }
+    val currentEssence = sim.essence
+    val isConveyorMode = sim.usesConveyorBelt
 
     Surface(
-        color = ObsidianSurface,
-        border = BorderStroke(1.dp, BorderRune),
+        color = Color(0xFF0E1018),
+        border = BorderStroke(1.2.dp, BorderRune),
         modifier = Modifier
-            .width(164.dp)
+            .width(168.dp)
             .fillMaxHeight()
     ) {
         Column(
@@ -622,30 +811,76 @@ internal fun RightVerticalTacticalDock(
 
             Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(BorderRune))
 
-            // 2-column grid of Deck Cards (up to 6 slots)
-            cards.chunked(2).forEach { rowCards ->
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                    rowCards.forEach { card ->
-                        DeckCardButton(
-                            card = card,
-                            sim = sim,
-                            selected = when (card) {
-                                is DeckCard.SentryCard -> selectedSentry == card.sentry
-                                is DeckCard.ItemCard -> selectedItem == card.item
-                            },
-                            compact = true,
-                            onClick = { onSelectCard(card) },
-                            onLongPress = { onShowTooltip("${card.titleRu}: ${card.roleRu}") },
-                            modifier = Modifier.weight(1f)
-                        )
+            if (isConveyorMode) {
+                Text(
+                    text = if (sim.stageMechanic == StoryStageMechanic.RUNE_BOWLING) "ЛЕНТА ТАРАНОВ" else "КОНВЕЙЕР",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MoltenAmber,
+                    modifier = Modifier.align(Alignment.CenterHorizontally)
+                )
+                if (sim.conveyorQueue.isEmpty()) {
+                    Text(
+                        text = "Ожидание...",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MistGray,
+                        modifier = Modifier.align(Alignment.CenterHorizontally).padding(vertical = 8.dp)
+                    )
+                } else {
+                    sim.conveyorQueue.chunked(2).forEach { rowEntries ->
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                            rowEntries.forEach { entry ->
+                                ConveyorEntryButton(
+                                    entry = entry,
+                                    isBowling = sim.stageMechanic == StoryStageMechanic.RUNE_BOWLING,
+                                    selected = selectedConveyorUid == entry.uid,
+                                    compact = true,
+                                    onClick = { onSelectConveyorEntry(entry) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (rowEntries.size == 1) Spacer(Modifier.weight(1f))
+                        }
                     }
-                    if (rowCards.size == 1) Spacer(Modifier.weight(1f))
+                }
+            } else {
+                cards.chunked(2).forEach { rowCards ->
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        rowCards.forEach { card ->
+                            val cdLeft = when (card) {
+                                is DeckCard.SentryCard -> sim.sentryCooldownRemaining(card.sentry)
+                                is DeckCard.ItemCard -> sim.itemCooldownRemaining(card.item)
+                            }
+                            val cdMax = when (card) {
+                                is DeckCard.SentryCard -> card.sentry.placementCooldownSec
+                                is DeckCard.ItemCard -> card.item.cooldownSec
+                            }
+                            val isPassive = (card as? DeckCard.ItemCard)?.item?.isPassive == true
+                            DeckCardButton(
+                                card = card,
+                                essence = currentEssence,
+                                cooldownLeft = cdLeft,
+                                cooldownMax = cdMax,
+                                isPassive = isPassive,
+                                selected = when (card) {
+                                    is DeckCard.SentryCard -> selectedSentry == card.sentry
+                                    is DeckCard.ItemCard -> selectedItem == card.item
+                                },
+                                compact = true,
+                                onClick = { onSelectCard(card) },
+                                onLongPress = { onShowTooltip("${card.titleRu}: ${card.roleRu}") },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (rowCards.size == 1) Spacer(Modifier.weight(1f))
+                    }
                 }
             }
 
-            ReclaimButton(reclaimMode = reclaimMode, compact = true, onToggleReclaim = onToggleReclaim, onLongPress = {
-                onShowTooltip("СНЯТЬ СТРАЖА: позволяет разобрать установленную башню и вернуть 60% её эссенции.")
-            })
+            if (sim.stageMechanic != StoryStageMechanic.RUNE_BOWLING) {
+                ReclaimButton(reclaimMode = reclaimMode, compact = true, onToggleReclaim = onToggleReclaim, onLongPress = {
+                    onShowTooltip("СНЯТЬ СТРАЖА: позволяет разобрать установленную башню и вернуть 60% её эссенции.")
+                })
+            }
         }
     }
 }
@@ -658,8 +893,10 @@ internal fun BottomTacticalDock(
     autoFire: Boolean,
     selectedSentry: SentryType?,
     selectedItem: TacticalItemType?,
+    selectedConveyorUid: Int?,
     reclaimMode: Boolean,
     onSelectCard: (DeckCard) -> Unit,
+    onSelectConveyorEntry: (ConveyorCardEntry) -> Unit,
     onToggleReclaim: () -> Unit,
     onAttack: () -> Unit,
     onSetAutoFire: (Boolean) -> Unit,
@@ -669,11 +906,22 @@ internal fun BottomTacticalDock(
     @Suppress("UNUSED_EXPRESSION")
     tick
     val cards = deckCardIds.mapNotNull { DeckCodec.cardById(it) }
+    val currentEssence = sim.essence
+    val isConveyorMode = sim.usesConveyorBelt
 
     Surface(
-        color = ObsidianSurface,
-        border = BorderStroke(1.dp, BorderRune),
-        modifier = Modifier.fillMaxWidth()
+        color = Color(0xFF0E1018),
+        border = BorderStroke(1.2.dp, BorderRune),
+        modifier = Modifier
+            .fillMaxWidth()
+            .drawBehind {
+                drawLine(
+                    color = MoltenAmber.copy(alpha = 0.45f),
+                    start = Offset(0f, 1f),
+                    end = Offset(size.width, 1f),
+                    strokeWidth = 1.5f
+                )
+            }
     ) {
         Column(
             modifier = Modifier
@@ -747,31 +995,129 @@ internal fun BottomTacticalDock(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    cards.forEach { card ->
-                        DeckCardButton(
-                            card = card,
-                            sim = sim,
-                            selected = when (card) {
-                                is DeckCard.SentryCard -> selectedSentry == card.sentry
-                                is DeckCard.ItemCard -> selectedItem == card.item
-                            },
-                            compact = false,
-                            onClick = { onSelectCard(card) },
-                            onLongPress = { onShowTooltip("${card.titleRu}: ${card.roleRu}") },
-                            modifier = Modifier.width(66.dp)
-                        )
+                    if (isConveyorMode) {
+                        if (sim.conveyorQueue.isEmpty()) {
+                            Text(
+                                text = "Лента подаёт карты...",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MistGray,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 14.dp)
+                            )
+                        } else {
+                            sim.conveyorQueue.forEach { entry ->
+                                ConveyorEntryButton(
+                                    entry = entry,
+                                    isBowling = sim.stageMechanic == StoryStageMechanic.RUNE_BOWLING,
+                                    selected = selectedConveyorUid == entry.uid,
+                                    compact = false,
+                                    onClick = { onSelectConveyorEntry(entry) },
+                                    modifier = Modifier.width(68.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        cards.forEach { card ->
+                            val cdLeft = when (card) {
+                                is DeckCard.SentryCard -> sim.sentryCooldownRemaining(card.sentry)
+                                is DeckCard.ItemCard -> sim.itemCooldownRemaining(card.item)
+                            }
+                            val cdMax = when (card) {
+                                is DeckCard.SentryCard -> card.sentry.placementCooldownSec
+                                is DeckCard.ItemCard -> card.item.cooldownSec
+                            }
+                            val isPassive = (card as? DeckCard.ItemCard)?.item?.isPassive == true
+                            DeckCardButton(
+                                card = card,
+                                essence = currentEssence,
+                                cooldownLeft = cdLeft,
+                                cooldownMax = cdMax,
+                                isPassive = isPassive,
+                                selected = when (card) {
+                                    is DeckCard.SentryCard -> selectedSentry == card.sentry
+                                    is DeckCard.ItemCard -> selectedItem == card.item
+                                },
+                                compact = false,
+                                onClick = { onSelectCard(card) },
+                                onLongPress = { onShowTooltip("${card.titleRu}: ${card.roleRu}") },
+                                modifier = Modifier.width(68.dp)
+                            )
+                        }
                     }
                 }
-                ReclaimButton(
-                    reclaimMode = reclaimMode,
-                    compact = false,
-                    onToggleReclaim = onToggleReclaim,
-                    onLongPress = {
-                        onShowTooltip("СНЯТЬ СТРАЖА: разберите башню на поле и верните 60% эссенции.")
-                    },
-                    modifier = Modifier.width(44.dp)
-                )
+                if (sim.stageMechanic != StoryStageMechanic.RUNE_BOWLING) {
+                    ReclaimButton(
+                        reclaimMode = reclaimMode,
+                        compact = false,
+                        onToggleReclaim = onToggleReclaim,
+                        onLongPress = {
+                            onShowTooltip("СНЯТЬ СТРАЖА: разберите башню на поле и верните 60% эссенции.")
+                        },
+                        modifier = Modifier.width(44.dp)
+                    )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun ConveyorEntryButton(
+    entry: ConveyorCardEntry,
+    isBowling: Boolean,
+    selected: Boolean,
+    compact: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val card = DeckCodec.cardById(entry.cardId)
+    val accent = when {
+        isBowling && entry.isExplosiveBoulder -> CrimsonEmber
+        isBowling -> MoltenAmber
+        card is DeckCard.SentryCard -> sentryAccent(card.sentry)
+        card is DeckCard.ItemCard -> itemAccent(card.item)
+        else -> MoltenAmber
+    }
+    val icon = when {
+        isBowling && entry.isExplosiveBoulder -> Icons.Filled.Whatshot
+        isBowling -> Icons.Filled.Security
+        card is DeckCard.SentryCard -> sentryIcon(card.sentry)
+        card is DeckCard.ItemCard -> itemIcon(card.item)
+        else -> Icons.Filled.Bolt
+    }
+    val title = when {
+        isBowling && entry.isExplosiveBoulder -> "БОМБА"
+        isBowling -> "ЩИТ"
+        else -> card?.shortTitleRu ?: "ДАР"
+    }
+
+    Surface(
+        color = if (selected) accent.copy(alpha = 0.30f) else Color(0xFF1A1E2A),
+        shape = HudCardShape,
+        border = BorderStroke(if (selected) 1.8.dp else 1.1.dp, if (selected) ParchmentIvory else accent.copy(alpha = 0.85f)),
+        modifier = modifier
+            .height(if (compact) 46.dp else 52.dp)
+            .clickable(onClick = onClick)
+            .testTag("conveyor_entry_${entry.uid}")
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(3.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(icon, contentDescription = title, tint = accent, modifier = Modifier.size(13.dp))
+                Spacer(Modifier.width(2.dp))
+                Text("ДАР", style = MaterialTheme.typography.labelSmall, fontSize = 8.sp, color = JadeSoul, fontWeight = FontWeight.Bold)
+            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelSmall,
+                fontSize = if (compact) 9.sp else 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = ParchmentIvory,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -786,11 +1132,11 @@ private fun ReclaimButton(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        color = if (reclaimMode) CrimsonEmber.copy(alpha = 0.25f) else CharcoalStone,
-        shape = RoundedCornerShape(10.dp),
-        border = BorderStroke(1.dp, if (reclaimMode) CrimsonEmber else BorderRune),
+        color = if (reclaimMode) CrimsonEmber.copy(alpha = 0.28f) else CharcoalStone,
+        shape = HudCrestShape,
+        border = BorderStroke(1.2.dp, if (reclaimMode) CrimsonEmber else BorderRune),
         modifier = modifier
-            .then(if (compact) Modifier.fillMaxWidth().height(38.dp) else Modifier.height(50.dp))
+            .then(if (compact) Modifier.fillMaxWidth().height(38.dp) else Modifier.height(52.dp))
             .combinedClickable(onClick = onToggleReclaim, onLongClick = onLongPress)
             .testTag("reclaim_sentry_button")
     ) {
@@ -832,7 +1178,7 @@ private fun AbilityTimerChip(
 ) {
     Surface(
         color = if (ready) accent.copy(alpha = 0.22f) else ObsidianVoid,
-        shape = RoundedCornerShape(if (compact) 10.dp else 12.dp),
+        shape = HudCrestShape,
         border = BorderStroke(if (ready) 1.4.dp else 1.dp, if (ready) accent.copy(alpha = 0.85f) else BorderRune),
         modifier = modifier
             .height(if (compact) 44.dp else 48.dp)
@@ -868,12 +1214,12 @@ private fun ActionAbilityButton(
 ) {
     Surface(
         color = when {
-            active -> accent.copy(alpha = 0.26f)
+            active -> accent.copy(alpha = 0.28f)
             enabled -> CharcoalStone
             else -> ObsidianVoid
         },
-        shape = RoundedCornerShape(if (compact) 10.dp else 12.dp),
-        border = BorderStroke(if (active) 1.5.dp else 1.dp, if (active) accent else if (enabled) accent.copy(alpha = 0.55f) else BorderRune),
+        shape = HudCrestShape,
+        border = BorderStroke(if (active) 1.5.dp else 1.dp, if (active) accent else if (enabled) accent.copy(alpha = 0.65f) else BorderRune),
         modifier = modifier
             .height(if (compact) 40.dp else 48.dp)
             .combinedClickable(
@@ -910,7 +1256,7 @@ private fun StrikeAutoToggleButton(
 
     Surface(
         color = CharcoalStone,
-        shape = RoundedCornerShape(if (compact) 10.dp else 12.dp),
+        shape = HudCrestShape,
         border = BorderStroke(1.5.dp, borderColor),
         modifier = modifier.height(if (compact) 42.dp else 48.dp)
     ) {
@@ -965,7 +1311,10 @@ private fun StrikeAutoToggleButton(
 @Composable
 private fun DeckCardButton(
     card: DeckCard,
-    sim: GameSimulation,
+    essence: Int,
+    cooldownLeft: Float,
+    cooldownMax: Float,
+    isPassive: Boolean,
     selected: Boolean,
     compact: Boolean,
     onClick: () -> Unit,
@@ -974,77 +1323,113 @@ private fun DeckCardButton(
 ) {
     val icon: ImageVector
     val accent: Color
-    val cooldownLeft: Float
-    val isPassive: Boolean
-
     when (card) {
         is DeckCard.SentryCard -> {
             icon = sentryIcon(card.sentry)
             accent = sentryAccent(card.sentry)
-            cooldownLeft = 0f
-            isPassive = false
         }
         is DeckCard.ItemCard -> {
             icon = itemIcon(card.item)
             accent = itemAccent(card.item)
-            cooldownLeft = sim.itemCooldownRemaining(card.item)
-            isPassive = card.item.isPassive
         }
     }
 
-    val canAfford = sim.essence >= card.essenceCost
-    val activeReady = isPassive || (canAfford && cooldownLeft <= 0f)
+    val canAfford = essence >= card.essenceCost
+    val onCooldown = cooldownLeft > 0.05f
+    val activeReady = isPassive || (canAfford && !onCooldown)
+    val cdFraction = if (onCooldown && cooldownMax > 0f) (cooldownLeft / cooldownMax).coerceIn(0f, 1f) else 0f
+
     val costText = when {
         isPassive -> "ПАСС"
-        cooldownLeft > 0f -> "${cooldownLeft.toInt() + 1}с"
+        onCooldown -> "${cooldownLeft.toInt() + 1}с"
         else -> "${card.essenceCost}"
     }
 
+    val bgColor = when {
+        selected -> accent.copy(alpha = 0.30f)
+        isPassive -> accent.copy(alpha = 0.16f)
+        activeReady -> Color(0xFF1D2230)
+        else -> Color(0xFF0A0B10)
+    }
+    val borderColor = when {
+        selected -> ParchmentIvory
+        activeReady -> accent.copy(alpha = 0.85f)
+        else -> BorderRune.copy(alpha = 0.32f)
+    }
+
     Surface(
-        color = when {
-            selected -> accent.copy(alpha = 0.28f)
-            isPassive -> accent.copy(alpha = 0.14f)
-            activeReady -> CharcoalStone
-            else -> ObsidianVoid.copy(alpha = 0.7f)
-        },
-        shape = RoundedCornerShape(10.dp),
+        color = bgColor,
+        shape = HudCardShape,
         border = BorderStroke(
-            width = if (selected) 1.5.dp else 1.dp,
-            color = if (selected) accent else if (activeReady) BorderRune else BorderRune.copy(alpha = 0.4f)
+            width = if (selected) 1.8.dp else if (activeReady) 1.2.dp else 0.9.dp,
+            color = borderColor
         ),
         modifier = modifier
-            .height(if (compact) 44.dp else 50.dp)
+            .height(if (compact) 46.dp else 52.dp)
             .combinedClickable(onClick = onClick, onLongClick = onLongPress)
             .testTag("deck_card_btn_${card.id}")
     ) {
-        Column(
-            modifier = Modifier.padding(vertical = 3.dp, horizontal = 3.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, contentDescription = card.titleRu, tint = if (activeReady) accent else MistGray.copy(alpha = 0.45f), modifier = Modifier.size(if (compact) 12.dp else 13.dp))
-                Spacer(Modifier.width(2.dp))
-                Text(
-                    text = costText,
-                    style = MaterialTheme.typography.labelSmall,
-                    fontSize = if (compact) 9.sp else 10.sp,
-                    color = when {
-                        isPassive -> JadeSoul
-                        cooldownLeft > 0f -> MistGray
-                        canAfford -> accent
-                        else -> CrimsonEmber.copy(alpha = 0.7f)
-                    }
+        Box(modifier = Modifier.fillMaxSize()) {
+            // Subtle illuminated top rim when card is ready & affordable
+            if (activeReady) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .background(accent.copy(alpha = 0.85f))
+                        .align(Alignment.TopCenter)
                 )
             }
-            Text(
-                text = card.shortTitleRu,
-                style = MaterialTheme.typography.labelSmall,
-                fontSize = if (compact) 9.sp else 10.sp,
-                color = if (activeReady) ParchmentIvory else MistGray.copy(alpha = 0.55f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+
+            // Cooldown wipe curtain covering remaining cooldown ratio
+            if (cdFraction > 0f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight(cdFraction)
+                        .background(ObsidianVoid.copy(alpha = 0.72f))
+                        .align(Alignment.BottomCenter)
+                )
+            }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(vertical = 3.dp, horizontal = 3.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = card.titleRu,
+                        tint = if (activeReady) accent else MistGray.copy(alpha = 0.35f),
+                        modifier = Modifier.size(if (compact) 12.dp else 13.dp)
+                    )
+                    Spacer(Modifier.width(2.dp))
+                    Text(
+                        text = costText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = if (compact) 9.sp else 10.sp,
+                        color = when {
+                            isPassive -> JadeSoul
+                            onCooldown -> MoltenAmber
+                            canAfford -> accent
+                            else -> CrimsonEmber.copy(alpha = 0.65f)
+                        }
+                    )
+                }
+                Text(
+                    text = card.shortTitleRu,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = if (activeReady) FontWeight.Bold else FontWeight.Normal,
+                    fontSize = if (compact) 9.sp else 10.sp,
+                    color = if (activeReady) ParchmentIvory else MistGray.copy(alpha = 0.42f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }
@@ -1068,9 +1453,9 @@ internal fun SentryUpgradeCard(
     val accent = sentryAccent(sentry.type)
 
     Surface(
-        color = ObsidianVoid.copy(alpha = 0.62f),
-        shape = RoundedCornerShape(14.dp),
-        border = BorderStroke(1.5.dp, accent.copy(alpha = 0.78f)),
+        color = ObsidianVoid.copy(alpha = 0.76f),
+        shape = HudPanelShape,
+        border = BorderStroke(1.5.dp, accent.copy(alpha = 0.85f)),
         modifier = modifier
             .widthIn(max = 460.dp)
             .fillMaxWidth()
@@ -1133,7 +1518,7 @@ internal fun SentryUpgradeCard(
                             disabledContainerColor = AshSlate,
                             disabledContentColor = MistGray.copy(alpha = 0.6f)
                         ),
-                        shape = RoundedCornerShape(10.dp),
+                        shape = HudCrestShape,
                         modifier = Modifier.weight(1.4f).height(44.dp).testTag("upgrade_sentry_button")
                     ) {
                         Icon(Icons.Filled.ArrowUpward, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -1143,7 +1528,7 @@ internal fun SentryUpgradeCard(
                 } else {
                     Surface(
                         color = accent.copy(alpha = 0.18f),
-                        shape = RoundedCornerShape(10.dp),
+                        shape = HudCrestShape,
                         border = BorderStroke(1.dp, accent.copy(alpha = 0.6f)),
                         modifier = Modifier.weight(1.4f).height(44.dp)
                     ) {
@@ -1157,7 +1542,7 @@ internal fun SentryUpgradeCard(
                     onClick = onReclaim,
                     border = BorderStroke(1.dp, CrimsonEmber.copy(alpha = 0.7f)),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonEmber),
-                    shape = RoundedCornerShape(10.dp),
+                    shape = HudCrestShape,
                     modifier = Modifier.weight(0.9f).height(44.dp).testTag("sell_sentry_button")
                 ) {
                     Text("СНЯТЬ +$refund", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, maxLines = 1)

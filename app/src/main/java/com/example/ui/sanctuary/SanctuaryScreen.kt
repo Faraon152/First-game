@@ -120,6 +120,7 @@ import com.example.data.ExpeditionRun
 import com.example.data.GAME_SECTORS
 import com.example.data.GameMode
 import com.example.data.MAX_DECK_SIZE
+import com.example.data.MINIGAME_SECTORS
 import com.example.data.STORY_STAGES
 import com.example.data.SectorConfig
 import com.example.data.SentrySkin
@@ -362,6 +363,7 @@ fun SanctuaryScreen(
                                             selectedSkin = selectedSkin,
                                             onSelectGameMode = viewModel::selectGameMode,
                                             onSelectStoryStage = viewModel::selectStoryStage,
+                                            onSelectMinigame = viewModel::selectMinigame,
                                             onSelectSector = viewModel::selectSector,
                                             onSelectAspect = viewModel::selectAspect,
                                             onSelectSkin = viewModel::selectSentrySkin,
@@ -527,6 +529,7 @@ private fun CitadelTabContent(
     selectedSkin: SentrySkin,
     onSelectGameMode: (GameMode) -> Unit,
     onSelectStoryStage: (Int) -> Unit,
+    onSelectMinigame: (String) -> Unit,
     onSelectSector: (SectorConfig) -> Unit,
     onSelectAspect: (CombatAspect) -> Unit,
     onSelectSkin: (SentrySkin) -> Unit,
@@ -535,9 +538,16 @@ private fun CitadelTabContent(
     onLaunchExpedition: () -> Unit
 ) {
     val isStory = storyDeckState.mode == GameMode.STORY
+    val isMinigames = storyDeckState.mode == GameMode.MINIGAMES
     val currentStage = STORY_STAGES.firstOrNull { it.stageNumber == storyDeckState.selectedStoryStage }
         ?: STORY_STAGES.first()
-    val displayedSector = if (isStory) currentStage.sector else selectedSector
+    val currentMinigame = MINIGAME_SECTORS.firstOrNull { it.id == storyDeckState.selectedMinigameId }
+        ?: MINIGAME_SECTORS.first()
+    val displayedSector = when {
+        isStory -> currentStage.sector
+        isMinigames -> currentMinigame
+        else -> selectedSector
+    }
     val activeDeckIds = if (isStory) storyDeckState.storyDeckIds else storyDeckState.wavesDeckIds
     val shopUnlocked = isShopUnlocked(storyDeckState.completedStoryStages)
     val totalSupplies = shopState.supplyCharges.values.sum()
@@ -584,13 +594,16 @@ private fun CitadelTabContent(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (isStory) {
-                        StoryStageProgressionCard(
+                    when {
+                        isStory -> StoryStageProgressionCard(
                             storyDeckState = storyDeckState,
                             onSelectStoryStage = onSelectStoryStage
                         )
-                    } else {
-                        DifficultySliderCard(
+                        isMinigames -> MinigameSelectorCard(
+                            selectedMinigameId = storyDeckState.selectedMinigameId,
+                            onSelectMinigame = onSelectMinigame
+                        )
+                        else -> DifficultySliderCard(
                             selectedSector = selectedSector,
                             onSelectSector = onSelectSector
                         )
@@ -624,13 +637,16 @@ private fun CitadelTabContent(
                     onOpenShop = onOpenShop,
                     onLaunchExpedition = onLaunchExpedition
                 )
-                if (isStory) {
-                    StoryStageProgressionCard(
+                when {
+                    isStory -> StoryStageProgressionCard(
                         storyDeckState = storyDeckState,
                         onSelectStoryStage = onSelectStoryStage
                     )
-                } else {
-                    DifficultySliderCard(
+                    isMinigames -> MinigameSelectorCard(
+                        selectedMinigameId = storyDeckState.selectedMinigameId,
+                        onSelectMinigame = onSelectMinigame
+                    )
+                    else -> DifficultySliderCard(
                         selectedSector = selectedSector,
                         onSelectSector = onSelectSector
                     )
@@ -655,14 +671,23 @@ private fun ModeSelectorBar(
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         GameMode.entries.forEach { mode ->
             val selected = activeMode == mode
-            val accent = if (mode == GameMode.STORY) MoltenAmber else SpectralCyan
+            val accent = when (mode) {
+                GameMode.STORY -> MoltenAmber
+                GameMode.WAVES -> SpectralCyan
+                GameMode.MINIGAMES -> ChronoViolet
+            }
+            val caption = when (mode) {
+                GameMode.STORY -> "Кампания"
+                GameMode.WAVES -> "Сложность"
+                GameMode.MINIGAMES -> "Пазлы и лента"
+            }
             Surface(
                 color = if (selected) accent.copy(alpha = 0.22f) else ObsidianSurface,
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(10.dp),
                 border = BorderStroke(
                     width = if (selected) 1.5.dp else 1.dp,
                     color = if (selected) accent else BorderRune
@@ -673,17 +698,19 @@ private fun ModeSelectorBar(
                     .testTag("mode_button_${mode.name.lowercase()}")
             ) {
                 Column(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 7.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
                         text = mode.titleRu.uppercase(),
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.Bold,
-                        color = if (selected) ParchmentIvory else MistGray
+                        color = if (selected) ParchmentIvory else MistGray,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = if (mode == GameMode.STORY) "Кампания и открытия" else "Весь арсенал сразу",
+                        text = caption,
                         style = MaterialTheme.typography.labelSmall,
                         color = if (selected) accent else MistGray.copy(alpha = 0.7f),
                         maxLines = 1,
@@ -1003,6 +1030,113 @@ private fun StoryStageProgressionCard(
                         text = "Босс: ${selectedStage.sector.bossArchetype.mechanicSummaryRu}",
                         style = MaterialTheme.typography.labelSmall,
                         color = CrimsonEmber
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MinigameSelectorCard(
+    selectedMinigameId: String,
+    onSelectMinigame: (String) -> Unit
+) {
+    val selected = MINIGAME_SECTORS.firstOrNull { it.id == selectedMinigameId }
+        ?: MINIGAME_SECTORS.first()
+
+    Surface(
+        color = ObsidianSurface,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(1.dp, ChronoViolet.copy(alpha = 0.55f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "МИНИ-ИГРЫ И ПАЗЛЫ ЦИТАДЕЛИ",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = ChronoViolet
+                )
+                Text(
+                    text = selected.difficultyLabelRu,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MoltenAmber,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                MINIGAME_SECTORS.forEach { mg ->
+                    val isSelected = mg.id == selected.id
+                    Surface(
+                        color = if (isSelected) ChronoViolet.copy(alpha = 0.24f) else CharcoalStone,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(
+                            width = if (isSelected) 1.5.dp else 1.dp,
+                            color = if (isSelected) ChronoViolet else BorderRune
+                        ),
+                        modifier = Modifier
+                            .width(126.dp)
+                            .clickable { onSelectMinigame(mg.id) }
+                            .testTag("minigame_card_${mg.id}")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                            horizontalAlignment = Alignment.Start
+                        ) {
+                            Text(
+                                text = mg.difficultyLabelRu,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isSelected) MoltenAmber else SpectralCyan
+                            )
+                            Text(
+                                text = mg.nameRu,
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isSelected) ParchmentIvory else MistGray,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Surface(
+                color = CharcoalStone,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, BorderRune),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                    Text(
+                        text = "${selected.nameRu} • ${selected.wavesCount} волн • Босс: ${selected.bossTitleRu}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = ParchmentIvory
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = selected.loreRu,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MistGray
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "Особенность: ${selected.stageMechanic.objectiveHintRu}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SpectralCyan
                     )
                 }
             }

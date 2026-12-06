@@ -28,7 +28,9 @@ import com.example.ui.theme.ObsidianSurface
 import com.example.ui.theme.ObsidianVoid
 import com.example.ui.theme.ParchmentIvory
 import com.example.ui.theme.SpectralCyan
+import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.sin
 import kotlin.random.Random
 
@@ -42,6 +44,7 @@ internal class ArenaRenderCache {
     val diamondPath = Path()
     val hexPath = Path()
     val cloakPath = Path()
+    val auxPath = Path()
 }
 
 internal fun DrawScope.renderArena(
@@ -62,16 +65,16 @@ internal fun DrawScope.renderArena(
     fun px(nx: Float) = nx * w + shakeX
     fun py(ny: Float) = ny * h + shakeY
 
-    // 1. Cached Procedural Arena Biome Floor Gradient & Ambient Drifting Embers
+    // 1. Cached Procedural Arena Biome Floor Gradient & Carved Stone Details
     if (cache.floorBrush == null || cache.lastTheme != sim.arenaTheme || cache.lastChrono != sim.chronoActive || cache.lastW != w) {
         val themeColors = when {
-            sim.chronoActive -> listOf(Color(0xFF091526), Color(0xFF0E1729), Color(0xFF19112A))
+            sim.chronoActive -> listOf(Color(0xFF081424), Color(0xFF0D192B), Color(0xFF17112B))
             else -> when (sim.arenaTheme) {
-                ArenaTheme.ASH_BASTION -> listOf(Color(0xFF101119), Color(0xFF1A1622), Color(0xFF261317))
-                ArenaTheme.CHRONO_CRYPT -> listOf(Color(0xFF0B1420), Color(0xFF111C2D), Color(0xFF171A32))
-                ArenaTheme.CRIMSON_RIFT -> listOf(Color(0xFF170D12), Color(0xFF211116), Color(0xFF2E1118))
-                ArenaTheme.FROST_KEEP -> listOf(Color(0xFF0C1722), Color(0xFF132433), Color(0xFF182A3A))
-                ArenaTheme.VOID_SANCTUM -> listOf(Color(0xFF110B1E), Color(0xFF19122E), Color(0xFF241336))
+                ArenaTheme.ASH_BASTION -> listOf(Color(0xFF121017), Color(0xFF1B161E), Color(0xFF281519))
+                ArenaTheme.CHRONO_CRYPT -> listOf(Color(0xFF0A131E), Color(0xFF101C2C), Color(0xFF181931))
+                ArenaTheme.CRIMSON_RIFT -> listOf(Color(0xFF170B10), Color(0xFF221016), Color(0xFF301119))
+                ArenaTheme.FROST_KEEP -> listOf(Color(0xFF0B1621), Color(0xFF122332), Color(0xFF182A3B))
+                ArenaTheme.VOID_SANCTUM -> listOf(Color(0xFF100A1C), Color(0xFF18112B), Color(0xFF241336))
             }
         }
         cache.floorBrush = Brush.horizontalGradient(colors = themeColors, startX = 0f, endX = w)
@@ -82,28 +85,39 @@ internal fun DrawScope.renderArena(
     cache.floorBrush?.let { drawRect(brush = it) }
 
     val decalTint = when (sim.arenaTheme) {
-        ArenaTheme.ASH_BASTION -> MoltenAmber.copy(alpha = 0.09f)
-        ArenaTheme.CHRONO_CRYPT -> SpectralCyan.copy(alpha = 0.10f)
-        ArenaTheme.CRIMSON_RIFT -> CrimsonEmber.copy(alpha = 0.10f)
-        ArenaTheme.FROST_KEEP -> Color(0xFF7CE8FF).copy(alpha = 0.10f)
-        ArenaTheme.VOID_SANCTUM -> ChronoViolet.copy(alpha = 0.12f)
+        ArenaTheme.ASH_BASTION -> MoltenAmber.copy(alpha = 0.11f)
+        ArenaTheme.CHRONO_CRYPT -> SpectralCyan.copy(alpha = 0.12f)
+        ArenaTheme.CRIMSON_RIFT -> CrimsonEmber.copy(alpha = 0.12f)
+        ArenaTheme.FROST_KEEP -> Color(0xFF7CE8FF).copy(alpha = 0.12f)
+        ArenaTheme.VOID_SANCTUM -> ChronoViolet.copy(alpha = 0.13f)
     }
     for (decal in sim.arenaDecals) {
         val dc = Offset(px(decal.x), py(decal.y))
         val dr = decal.size * minOf(w, h)
         when (decal.variant) {
-            0 -> drawCircle(color = decalTint, radius = dr, center = dc, style = Stroke(width = 1.6f))
-            1 -> drawLine(
-                color = decalTint,
-                start = Offset(dc.x - dr, dc.y - dr * 0.4f),
-                end = Offset(dc.x + dr, dc.y + dr * 0.4f),
-                strokeWidth = 2f
-            )
-            else -> drawCircle(color = decalTint, radius = dr * 0.48f, center = dc)
+            0 -> {
+                drawCircle(color = decalTint, radius = dr, center = dc, style = Stroke(width = 1.6f))
+                drawCircle(color = decalTint, radius = dr * 0.45f, center = dc, style = Stroke(width = 1f))
+            }
+            1 -> {
+                drawLine(
+                    color = decalTint,
+                    start = Offset(dc.x - dr, dc.y - dr * 0.4f),
+                    end = Offset(dc.x + dr, dc.y + dr * 0.4f),
+                    strokeWidth = 2.2f
+                )
+                drawLine(
+                    color = decalTint,
+                    start = Offset(dc.x, dc.y),
+                    end = Offset(dc.x + dr * 0.6f, dc.y - dr * 0.55f),
+                    strokeWidth = 1.6f
+                )
+            }
+            else -> drawCircle(color = decalTint, radius = dr * 0.50f, center = dc)
         }
     }
 
-    // Living Ambient Motes drifting slowly across the arena
+    // Drifting Biome Embers / Iceflakes / Astral Motes
     val moteBaseColor = when {
         sim.chronoActive -> SpectralCyan
         sim.arenaTheme == ArenaTheme.FROST_KEEP -> Color(0xFF9DF2FF)
@@ -122,19 +136,45 @@ internal fun DrawScope.renderArena(
         )
     }
 
-    // 2. Lane conduits, procedural tile modifiers & tactical grid pedestals
+    // 2. Sculpted Sanctuary Frame, Flagstone Grid & Runic Tile Modifiers
+    val gridLeftX = px(GRID_LEFT)
+    val gridRightX = px(GRID_RIGHT)
+    val gridTopY = py(GRID_TOP)
+    val gridBottomY = py(GRID_BOTTOM)
+    drawRoundRect(
+        color = BorderRune.copy(alpha = 0.55f),
+        topLeft = Offset(gridLeftX - 4f, gridTopY - 4f),
+        size = Size((gridRightX - gridLeftX) + 8f, (gridBottomY - gridTopY) + 8f),
+        cornerRadius = CornerRadius(14f, 14f),
+        style = Stroke(width = 2.4f)
+    )
+    // Corner brass rivets on battlefield outer frame
+    listOf(
+        Offset(gridLeftX - 2f, gridTopY - 2f),
+        Offset(gridRightX + 2f, gridTopY - 2f),
+        Offset(gridLeftX - 2f, gridBottomY + 2f),
+        Offset(gridRightX + 2f, gridBottomY + 2f)
+    ).forEach { rivet ->
+        drawCircle(color = ObsidianVoid, radius = 5.5f, center = rivet)
+        drawCircle(color = MoltenAmber.copy(alpha = 0.85f), radius = 3.2f, center = rivet)
+    }
+
     val cellW = (GRID_RIGHT - GRID_LEFT) / ARENA_COLS
     val cellH = (GRID_BOTTOM - GRID_TOP) / ARENA_LANES
-    val lanePulseAlpha = 0.16f + 0.08f * sin(sim.elapsedSec * 2.8f)
+    val lanePulseAlpha = 0.18f + 0.08f * sin(sim.elapsedSec * 2.8f)
 
     for (lane in 0 until ARENA_LANES) {
         val cy = py(sim.laneCenterY(lane))
         drawLine(
-            color = if (sim.chronoActive) SpectralCyan.copy(alpha = lanePulseAlpha + 0.06f) else BorderRune.copy(alpha = 0.38f),
+            color = if (sim.chronoActive) SpectralCyan.copy(alpha = lanePulseAlpha + 0.06f) else BorderRune.copy(alpha = 0.42f),
             start = Offset(px(GATE_LINE_X), cy),
             end = Offset(px(0.98f), cy),
-            strokeWidth = 2.2f
+            strokeWidth = 2.4f
         )
+        // Right spawn-rift chevron marker for each lane
+        val spawnMarkerX = px(0.955f)
+        drawCircle(color = CrimsonEmber.copy(alpha = 0.25f), radius = 8f, center = Offset(spawnMarkerX, cy))
+        drawCircle(color = CrimsonEmber.copy(alpha = 0.55f), radius = 4f, center = Offset(spawnMarkerX, cy))
 
         for (col in 0 until ARENA_COLS) {
             val left = px(GRID_LEFT + col * cellW)
@@ -146,31 +186,40 @@ internal fun DrawScope.renderArena(
             val tileMod = sim.tileModifierAt(lane, col)
 
             val tileColor = when {
-                occupant != null && occupant.id == inspectedSentryId -> MoltenAmber.copy(alpha = 0.24f)
-                reclaimMode && occupied -> CrimsonEmber.copy(alpha = 0.22f)
-                placementHighlighted && !occupied -> SpectralCyan.copy(alpha = 0.14f)
-                tileMod == TileModifierKind.POWER_RUNE -> MoltenAmber.copy(alpha = 0.16f)
-                tileMod == TileModifierKind.HASTE_CONDUIT -> SpectralCyan.copy(alpha = 0.15f)
-                tileMod == TileModifierKind.CURSED_STONE -> CrimsonEmber.copy(alpha = 0.15f)
-                (lane + col) % 2 == 0 -> CharcoalStone.copy(alpha = 0.45f)
-                else -> ObsidianSurface.copy(alpha = 0.45f)
+                occupant != null && occupant.id == inspectedSentryId -> MoltenAmber.copy(alpha = 0.25f)
+                reclaimMode && occupied -> CrimsonEmber.copy(alpha = 0.24f)
+                placementHighlighted && !occupied -> SpectralCyan.copy(alpha = 0.15f)
+                tileMod == TileModifierKind.POWER_RUNE -> MoltenAmber.copy(alpha = 0.17f)
+                tileMod == TileModifierKind.HASTE_CONDUIT -> SpectralCyan.copy(alpha = 0.16f)
+                tileMod == TileModifierKind.CURSED_STONE -> CrimsonEmber.copy(alpha = 0.16f)
+                (lane + col) % 2 == 0 -> CharcoalStone.copy(alpha = 0.52f)
+                else -> ObsidianSurface.copy(alpha = 0.52f)
             }
             drawRoundRect(
                 color = tileColor,
                 topLeft = Offset(left + 3f, top + 3f),
                 size = Size(tileW - 6f, tileH - 6f),
-                cornerRadius = CornerRadius(10f, 10f)
+                cornerRadius = CornerRadius(9f, 9f)
             )
+            // Subtle inner carved flagstone bevel
+            drawRoundRect(
+                color = ParchmentIvory.copy(alpha = 0.05f),
+                topLeft = Offset(left + 6f, top + 6f),
+                size = Size(tileW - 12f, tileH - 12f),
+                cornerRadius = CornerRadius(6f, 6f),
+                style = Stroke(width = 1f)
+            )
+
             if (tileMod != null && !occupied) {
                 val tc = Offset(left + tileW / 2f, top + tileH / 2f)
-                val tr = minOf(tileW, tileH) * 0.24f
+                val tr = minOf(tileW, tileH) * 0.25f
                 val modColor = when (tileMod) {
                     TileModifierKind.POWER_RUNE -> MoltenAmber
                     TileModifierKind.HASTE_CONDUIT -> SpectralCyan
                     TileModifierKind.CURSED_STONE -> CrimsonEmber
                 }
                 drawCircle(
-                    color = modColor.copy(alpha = 0.50f),
+                    color = modColor.copy(alpha = 0.52f),
                     radius = tr,
                     center = tc,
                     style = Stroke(width = 2f)
@@ -181,41 +230,30 @@ internal fun DrawScope.renderArena(
                 drawRoundRect(
                     color = when {
                         occupant != null && occupant.id == inspectedSentryId -> MoltenAmber
-                        reclaimMode && occupied -> CrimsonEmber.copy(alpha = 0.65f)
-                        placementHighlighted && !occupied -> SpectralCyan.copy(alpha = 0.55f)
-                        tileMod == TileModifierKind.POWER_RUNE -> MoltenAmber.copy(alpha = 0.48f)
-                        tileMod == TileModifierKind.HASTE_CONDUIT -> SpectralCyan.copy(alpha = 0.48f)
-                        tileMod == TileModifierKind.CURSED_STONE -> CrimsonEmber.copy(alpha = 0.48f)
-                        else -> BorderRune.copy(alpha = 0.25f)
+                        reclaimMode && occupied -> CrimsonEmber.copy(alpha = 0.68f)
+                        placementHighlighted && !occupied -> SpectralCyan.copy(alpha = 0.58f)
+                        tileMod == TileModifierKind.POWER_RUNE -> MoltenAmber.copy(alpha = 0.50f)
+                        tileMod == TileModifierKind.HASTE_CONDUIT -> SpectralCyan.copy(alpha = 0.50f)
+                        tileMod == TileModifierKind.CURSED_STONE -> CrimsonEmber.copy(alpha = 0.50f)
+                        else -> BorderRune.copy(alpha = 0.28f)
                     },
                     topLeft = Offset(left + 3f, top + 3f),
                     size = Size(tileW - 6f, tileH - 6f),
-                    cornerRadius = CornerRadius(10f, 10f),
-                    style = Stroke(width = if (occupant?.id == inspectedSentryId) 3f else 2f)
+                    cornerRadius = CornerRadius(9f, 9f),
+                    style = Stroke(width = if (occupant?.id == inspectedSentryId) 3.2f else 2f)
                 )
             }
         }
     }
 
-    // 3. Left Joystick Sanctuary Zone & Obsidian Gate Barrier
+    // 3. Fortified Obsidian-Brass Citadel Gatehouse Wall (no static decoy joystick!)
     val gateX = px(GATE_LINE_X)
+    val gateGlowAlpha = 0.28f + 0.10f * sin(sim.elapsedSec * 3.5f)
     drawRect(
-        color = ObsidianVoid.copy(alpha = 0.36f),
+        color = ObsidianVoid.copy(alpha = 0.44f),
         topLeft = Offset(0f, 0f),
         size = Size(gateX, h)
     )
-    drawCircle(
-        color = SpectralCyan.copy(alpha = 0.10f),
-        radius = minOf(gateX * 0.42f, h * 0.14f),
-        center = Offset(gateX * 0.48f, h * 0.56f),
-        style = Stroke(width = 1.6f)
-    )
-    drawCircle(
-        color = SpectralCyan.copy(alpha = 0.16f),
-        radius = minOf(gateX * 0.16f, h * 0.055f),
-        center = Offset(gateX * 0.48f, h * 0.56f)
-    )
-    val gateGlowAlpha = 0.32f + 0.12f * sin(sim.elapsedSec * 3.5f)
     drawRect(
         brush = Brush.horizontalGradient(
             colors = listOf(Color.Transparent, MoltenAmber.copy(alpha = gateGlowAlpha)),
@@ -225,30 +263,74 @@ internal fun DrawScope.renderArena(
         topLeft = Offset(0f, 0f),
         size = Size(gateX, h)
     )
+
+    // Masonry battlements & stone wall segments along Gate line
+    val wallW = (w * 0.024f).coerceAtLeast(14f)
+    drawRect(
+        color = Color(0xFF1D1B25),
+        topLeft = Offset(gateX - wallW, 0f),
+        size = Size(wallW, h)
+    )
+    drawRect(
+        color = BorderRune.copy(alpha = 0.85f),
+        topLeft = Offset(gateX - wallW, 0f),
+        size = Size(wallW, h),
+        style = Stroke(width = 2f)
+    )
+    for (pier in 0..ARENA_LANES) {
+        val pierY = py(GRID_TOP + pier * cellH)
+        val pierColor = if (sim.chronoActive) SpectralCyan else MoltenAmber
+        // Stone buttress pier
+        drawRoundRect(
+            color = CharcoalStone,
+            topLeft = Offset(gateX - wallW * 1.15f, pierY - 8f),
+            size = Size(wallW * 1.35f, 16f),
+            cornerRadius = CornerRadius(4f, 4f)
+        )
+        drawRoundRect(
+            color = BorderRune,
+            topLeft = Offset(gateX - wallW * 1.15f, pierY - 8f),
+            size = Size(wallW * 1.35f, 16f),
+            cornerRadius = CornerRadius(4f, 4f),
+            style = Stroke(width = 1.6f)
+        )
+        // Flickering brazier flame on each buttress pier
+        val flicker = 0.82f + 0.22f * sin(sim.elapsedSec * 8.5f + pier * 1.7f)
+        drawCircle(
+            color = EmberGlow.copy(alpha = 0.26f),
+            radius = 12f * flicker,
+            center = Offset(gateX - wallW * 0.45f, pierY)
+        )
+        drawCircle(
+            color = pierColor.copy(alpha = 0.90f),
+            radius = 4.5f * flicker,
+            center = Offset(gateX - wallW * 0.45f, pierY)
+        )
+    }
+    // Glowing Shield Seal Barrier line right along gateX
     drawLine(
-        color = MoltenAmber.copy(alpha = 0.90f),
+        color = (if (sim.chronoActive) SpectralCyan else MoltenAmber).copy(alpha = 0.88f),
         start = Offset(gateX, 0f),
         end = Offset(gateX, h),
-        strokeWidth = 5f
+        strokeWidth = 3.5f
     )
-    // Animated drifting barrier runes along the Gate line
     for (rIdx in 0 until 6) {
         val ry = ((rIdx / 6f + sim.elapsedSec * 0.06f) % 1.0f) * h
         val rAlpha = 0.35f + 0.30f * sin(sim.elapsedSec * 3.0f + rIdx)
         drawCircle(
             color = (if (sim.chronoActive) SpectralCyan else MoltenAmber).copy(alpha = rAlpha.coerceIn(0.1f, 0.75f)),
-            radius = 4.2f,
+            radius = 3.6f,
             center = Offset(gateX, ry)
         )
     }
 
-    // Optional Ash Storm diagonal ember wind streaks (Stage 9)
+    // Optional Ash Storm diagonal ember wind streaks
     if (sim.stageMechanic == StoryStageMechanic.ASH_STORM_SURVIVE_GATE) {
         for (i in 0 until 10) {
             val sx = (1.0f - ((sim.elapsedSec * 0.28f + i * 0.13f) % 1.15f)) * w
             val sy = ((i * 0.19f + sim.elapsedSec * 0.09f) % 1.0f) * h
             drawLine(
-                color = EmberGlow.copy(alpha = 0.28f),
+                color = EmberGlow.copy(alpha = 0.30f),
                 start = Offset(sx, sy),
                 end = Offset(sx - w * 0.045f, sy + h * 0.03f),
                 strokeWidth = 2.2f,
@@ -324,6 +406,7 @@ internal fun DrawScope.renderArena(
         val orbColor = if (orb.healsPlayer) JadeSoul else SpectralCyan
         drawCircle(color = orbColor.copy(alpha = 0.28f), radius = w * 0.022f, center = c)
         drawCircle(color = orbColor, radius = w * 0.011f, center = c)
+        drawCircle(color = ParchmentIvory, radius = w * 0.0045f, center = Offset(c.x - 2f, c.y - 2f))
     }
 
     for (drop in sim.powerUpDrops) {
@@ -353,170 +436,126 @@ internal fun DrawScope.renderArena(
         drawContext.canvas.nativeCanvas.drawText(shortLabel, c.x, c.y - r - 5f, textPaint)
     }
 
-    // 7b. Interactive Story Stage Objects (Chrono Crystals, Rift Beacons, Blood Totems, Reality Pylons)
+    // 7b. Interactive Objects (Urns, Portals, Crystals, Beacons, Blood Totems, Pylons)
     for (obj in sim.interactiveObjects) {
         val oc = Offset(px(obj.x), py(obj.y))
         val pulse = 1f + sin(obj.pulsePhase) * 0.14f
-        val r = minOf(w, h) * 0.033f * pulse
-        val (oColor, shortTag) = when (obj.kind) {
-            ArenaInteractiveKind.CHRONO_CRYSTAL -> SpectralCyan to "КРИСТАЛЛ"
-            ArenaInteractiveKind.RIFT_BEACON -> ChronoViolet to "МАЯК"
-            ArenaInteractiveKind.BLOOD_TOTEM -> CrimsonEmber to "ТОТЕМ!"
-            ArenaInteractiveKind.REALITY_PYLON -> MoltenAmber to "ЯКОРЬ"
+        val r = minOf(w, h) * 0.034f * pulse
+        when (obj.kind) {
+            ArenaInteractiveKind.ASH_URN -> {
+                // Sculpted sealed ceramic/obsidian Vasebreaker amphora
+                drawCircle(color = MoltenAmber.copy(alpha = 0.18f), radius = r * 1.45f, center = oc)
+                drawOval(
+                    color = Color(0xFF4A352A),
+                    topLeft = Offset(oc.x - r * 0.72f, oc.y - r * 0.72f),
+                    size = Size(r * 1.44f, r * 1.68f)
+                )
+                drawOval(
+                    color = MoltenAmber,
+                    topLeft = Offset(oc.x - r * 0.72f, oc.y - r * 0.72f),
+                    size = Size(r * 1.44f, r * 1.68f),
+                    style = Stroke(width = 2.6f)
+                )
+                // Neck & Lid rim
+                drawRoundRect(
+                    color = BorderRune,
+                    topLeft = Offset(oc.x - r * 0.48f, oc.y - r * 0.98f),
+                    size = Size(r * 0.96f, r * 0.34f),
+                    cornerRadius = CornerRadius(4f, 4f)
+                )
+                drawCircle(color = SpectralCyan.copy(alpha = 0.85f), radius = r * 0.25f, center = oc)
+                textPaint.color = MoltenAmber.toArgb()
+                textPaint.textSize = 10.sp.toPx()
+                drawContext.canvas.nativeCanvas.drawText("УРНА", oc.x, oc.y - r - 5f, textPaint)
+            }
+            ArenaInteractiveKind.PORTAL_CYAN, ArenaInteractiveKind.PORTAL_VIOLET -> {
+                val pColor = if (obj.kind == ArenaInteractiveKind.PORTAL_CYAN) SpectralCyan else ChronoViolet
+                val spin = sim.elapsedSec * 2.6f
+                drawCircle(color = pColor.copy(alpha = 0.22f), radius = r * 1.55f, center = oc)
+                drawOval(
+                    color = ObsidianVoid,
+                    topLeft = Offset(oc.x - r * 0.75f, oc.y - r * 1.15f),
+                    size = Size(r * 1.5f, r * 2.3f)
+                )
+                drawOval(
+                    color = pColor,
+                    topLeft = Offset(oc.x - r * 0.75f, oc.y - r * 1.15f),
+                    size = Size(r * 1.5f, r * 2.3f),
+                    style = Stroke(width = 3.2f)
+                )
+                for (dot in 0 until 4) {
+                    val a = spin + dot * (PI.toFloat() / 2f)
+                    drawCircle(
+                        color = ParchmentIvory,
+                        radius = 3.2f,
+                        center = Offset(oc.x + cos(a) * r * 0.55f, oc.y + sin(a) * r * 0.85f)
+                    )
+                }
+                textPaint.color = pColor.toArgb()
+                textPaint.textSize = 9.5f.sp.toPx()
+                drawContext.canvas.nativeCanvas.drawText("ПОРТАЛ", oc.x, oc.y - r - 6f, textPaint)
+            }
+            else -> {
+                val (oColor, shortTag) = when (obj.kind) {
+                    ArenaInteractiveKind.CHRONO_CRYSTAL -> SpectralCyan to "КРИСТАЛЛ"
+                    ArenaInteractiveKind.RIFT_BEACON -> ChronoViolet to "МАЯК"
+                    ArenaInteractiveKind.BLOOD_TOTEM -> CrimsonEmber to "ТОТЕМ!"
+                    ArenaInteractiveKind.REALITY_PYLON -> MoltenAmber to "ЯКОРЬ"
+                    else -> MoltenAmber to ""
+                }
+                drawCircle(color = oColor.copy(alpha = 0.22f), radius = r * 1.65f, center = oc)
+                drawCircle(color = ObsidianVoid.copy(alpha = 0.85f), radius = r, center = oc)
+                cache.diamondPath.reset()
+                cache.diamondPath.moveTo(oc.x, oc.y - r * 1.1f)
+                cache.diamondPath.lineTo(oc.x + r * 0.95f, oc.y)
+                cache.diamondPath.lineTo(oc.x, oc.y + r * 1.1f)
+                cache.diamondPath.lineTo(oc.x - r * 0.95f, oc.y)
+                cache.diamondPath.close()
+                drawPath(path = cache.diamondPath, color = oColor.copy(alpha = 0.35f))
+                drawPath(path = cache.diamondPath, color = oColor, style = Stroke(width = 3f))
+                drawCircle(color = ParchmentIvory, radius = r * 0.32f, center = oc)
+                textPaint.color = oColor.toArgb()
+                textPaint.textSize = 10.sp.toPx()
+                drawContext.canvas.nativeCanvas.drawText(shortTag, oc.x, oc.y - r - 6f, textPaint)
+            }
         }
-        drawCircle(color = oColor.copy(alpha = 0.22f), radius = r * 1.65f, center = oc)
-        drawCircle(color = ObsidianVoid.copy(alpha = 0.85f), radius = r, center = oc)
-        cache.diamondPath.reset()
-        cache.diamondPath.moveTo(oc.x, oc.y - r * 1.1f)
-        cache.diamondPath.lineTo(oc.x + r * 0.95f, oc.y)
-        cache.diamondPath.lineTo(oc.x, oc.y + r * 1.1f)
-        cache.diamondPath.lineTo(oc.x - r * 0.95f, oc.y)
-        cache.diamondPath.close()
-        drawPath(path = cache.diamondPath, color = oColor.copy(alpha = 0.35f))
-        drawPath(path = cache.diamondPath, color = oColor, style = Stroke(width = 3f))
-        drawCircle(color = ParchmentIvory, radius = r * 0.32f, center = oc)
-        textPaint.color = oColor.toArgb()
-        textPaint.textSize = 10.sp.toPx()
-        drawContext.canvas.nativeCanvas.drawText(shortTag, oc.x, oc.y - r - 6f, textPaint)
     }
 
-    // 8. Placed Sentries (all 8 types, equipped skin, freeze/sun buff rings, upgrade pips)
+    // 8. All 8 Sentry Towers Redesigned with Distinct Architectural Silhouettes & Skins
     for (s in sim.sentries) {
         val c = Offset(px(s.x), py(s.y))
-        val baseColor = when (sim.sentrySkin) {
-            SentrySkin.RUNIC -> when (s.type) {
-                SentryType.HARVESTER -> JadeSoul
-                SentryType.FROST_OBELISK -> SpectralCyan
-                SentryType.BASTION_WALL -> Color(0xFF9DB5C8)
-                SentryType.EMBER_BALLISTA -> MoltenAmber
-                SentryType.LIGHTNING_SPIRE -> Color(0xFF63E6FF)
-                SentryType.VOID_MONOLITH -> ChronoViolet
-                SentryType.SUN_ALTAR -> Color(0xFFFFD166)
-                SentryType.ASH_MORTAR -> EmberGlow
-            }
-            SentrySkin.INFERNAL -> when (s.type) {
-                SentryType.HARVESTER, SentryType.SUN_ALTAR -> MoltenAmber
-                SentryType.FROST_OBELISK, SentryType.LIGHTNING_SPIRE -> EmberGlow
-                SentryType.BASTION_WALL -> Color(0xFFAA6852)
-                else -> CrimsonEmber
-            }
-            SentrySkin.GLACIAL -> when (s.type) {
-                SentryType.HARVESTER, SentryType.SUN_ALTAR -> Color(0xFF6EF3D6)
-                SentryType.FROST_OBELISK, SentryType.LIGHTNING_SPIRE -> Color(0xFF9DF2FF)
-                SentryType.BASTION_WALL -> Color(0xFFB5D8EE)
-                else -> SpectralCyan
-            }
-            SentrySkin.VOID -> when (s.type) {
-                SentryType.HARVESTER, SentryType.SUN_ALTAR -> ChronoViolet
-                SentryType.FROST_OBELISK, SentryType.LIGHTNING_SPIRE -> Color(0xFFBA7BFF)
-                SentryType.BASTION_WALL -> Color(0xFF8A7BB8)
-                else -> Color(0xFFE06BFF)
-            }
-        }
-        val bodyFill = when (sim.sentrySkin) {
-            SentrySkin.RUNIC -> CharcoalStone
-            SentrySkin.INFERNAL -> Color(0xFF281214)
-            SentrySkin.GLACIAL -> Color(0xFF102230)
-            SentrySkin.VOID -> Color(0xFF1A1026)
-        }
-        val r = minOf(w, h) * (0.035f + (s.level - 1) * 0.003f)
+        val r = minOf(w, h) * (0.036f + (s.level - 1) * 0.003f)
         val pulse = 1f + sin(s.pulseAnim) * 0.08f
-        val isInspected = s.id == inspectedSentryId
+        val (baseColor, bodyFill) = sentryPalette(s.type, sim.sentrySkin)
 
-        if (isInspected) {
+        if (s.id == inspectedSentryId) {
             drawCircle(
-                color = ParchmentIvory.copy(alpha = 0.85f),
-                radius = r * 1.65f,
+                color = ParchmentIvory.copy(alpha = 0.88f),
+                radius = r * 1.70f,
                 center = c,
-                style = Stroke(width = 2.5f)
+                style = Stroke(width = 2.6f)
             )
         }
         if (s.sunBuffTimer > 0f) {
             drawCircle(
                 color = MoltenAmber.copy(alpha = 0.45f),
-                radius = r * 1.52f,
+                radius = r * 1.54f,
                 center = c,
-                style = Stroke(width = 2f)
+                style = Stroke(width = 2.2f)
             )
         }
 
         drawCircle(
-            color = baseColor.copy(alpha = 0.18f + (s.level - 1) * 0.06f),
-            radius = r * 1.45f * pulse,
+            color = baseColor.copy(alpha = 0.16f + (s.level - 1) * 0.05f),
+            radius = r * 1.48f * pulse,
             center = c
         )
 
-        when {
-            s.type == SentryType.BASTION_WALL -> {
-                drawRoundRect(
-                    color = bodyFill,
-                    topLeft = Offset(c.x - r * 0.9f, c.y - r * 1.25f),
-                    size = Size(r * 1.8f, r * 2.5f),
-                    cornerRadius = CornerRadius(10f, 10f)
-                )
-                drawRoundRect(
-                    color = baseColor,
-                    topLeft = Offset(c.x - r * 0.9f, c.y - r * 1.25f),
-                    size = Size(r * 1.8f, r * 2.5f),
-                    cornerRadius = CornerRadius(10f, 10f),
-                    style = Stroke(width = 3.5f)
-                )
-            }
-            s.type == SentryType.ASH_MORTAR -> {
-                drawCircle(color = bodyFill, radius = r * 1.08f, center = c)
-                drawCircle(color = baseColor, radius = r * 1.08f, center = c, style = Stroke(width = 3.5f))
-                drawLine(
-                    color = baseColor,
-                    start = c,
-                    end = Offset(c.x + r * 0.95f, c.y - r * 0.65f),
-                    strokeWidth = 6f,
-                    cap = StrokeCap.Round
-                )
-            }
-            sim.sentrySkin == SentrySkin.INFERNAL -> {
-                cache.diamondPath.reset()
-                cache.diamondPath.moveTo(c.x, c.y - r * 1.15f)
-                cache.diamondPath.lineTo(c.x + r * 1.15f, c.y)
-                cache.diamondPath.lineTo(c.x, c.y + r * 1.15f)
-                cache.diamondPath.lineTo(c.x - r * 1.15f, c.y)
-                cache.diamondPath.close()
-                drawPath(path = cache.diamondPath, color = bodyFill)
-                drawPath(path = cache.diamondPath, color = baseColor, style = Stroke(width = 3.5f))
-            }
-            sim.sentrySkin == SentrySkin.GLACIAL -> {
-                cache.hexPath.reset()
-                for (i in 0 until 6) {
-                    val a = Math.toRadians((i * 60 - 30).toDouble())
-                    val hx = c.x + (cos(a) * r * 1.1f).toFloat()
-                    val hy = c.y + (sin(a) * r * 1.1f).toFloat()
-                    if (i == 0) cache.hexPath.moveTo(hx, hy) else cache.hexPath.lineTo(hx, hy)
-                }
-                cache.hexPath.close()
-                drawPath(path = cache.hexPath, color = bodyFill)
-                drawPath(path = cache.hexPath, color = baseColor, style = Stroke(width = 3.2f))
-            }
-            sim.sentrySkin == SentrySkin.VOID -> {
-                drawCircle(color = bodyFill, radius = r * 1.05f, center = c)
-                drawCircle(color = baseColor, radius = r * 1.05f, center = c, style = Stroke(width = 3f))
-                drawCircle(color = SpectralCyan.copy(alpha = 0.55f), radius = r * 1.28f, center = c, style = Stroke(width = 1.5f))
-            }
-            else -> {
-                drawCircle(color = bodyFill, radius = r, center = c)
-                drawCircle(color = baseColor, radius = r, center = c, style = Stroke(width = 3.5f))
-            }
-        }
-
-        if (s.level >= 2) {
-            drawCircle(color = MoltenAmber.copy(alpha = 0.85f), radius = r * 1.22f, center = c, style = Stroke(width = 2f))
-        }
-        if (s.level >= 3) {
-            drawCircle(color = ParchmentIvory.copy(alpha = 0.7f), radius = r * 0.72f, center = c, style = Stroke(width = 1.8f))
-        }
-        drawCircle(color = baseColor, radius = r * 0.42f, center = c)
+        drawRedesignedSentry(s, c, r, baseColor, bodyFill, sim.sentrySkin, sim.elapsedSec, cache)
 
         if (s.freezeTimer > 0f) {
-            drawCircle(color = SpectralCyan.copy(alpha = 0.35f), radius = r * 1.25f, center = c)
-            drawCircle(color = SpectralCyan, radius = r * 1.25f, center = c, style = Stroke(width = 2.5f))
+            drawCircle(color = SpectralCyan.copy(alpha = 0.35f), radius = r * 1.30f, center = c)
+            drawCircle(color = SpectralCyan, radius = r * 1.30f, center = c, style = Stroke(width = 2.5f))
         }
 
         // Level pips above sentry
@@ -525,8 +564,8 @@ internal fun DrawScope.renderArena(
         for (lvl in 0 until s.level) {
             drawCircle(
                 color = if (s.level == 3) SpectralCyan else MoltenAmber,
-                radius = 3f,
-                center = Offset(startPipX + lvl * pipSpacing, c.y - r - 6f)
+                radius = 3.2f,
+                center = Offset(startPipX + lvl * pipSpacing, c.y - r - 7f)
             )
         }
 
@@ -541,13 +580,37 @@ internal fun DrawScope.renderArena(
         }
     }
 
+    // 8b. Rolling Boulders (Rune Bowling mini-game)
+    for (b in sim.rollingBoulders) {
+        val bc = Offset(px(b.x), py(b.y))
+        val br = minOf(w, h) * 0.033f
+        val spin = sim.elapsedSec * 9f
+        val bColor = if (b.explosive) CrimsonEmber else MoltenAmber
+        drawCircle(color = bColor.copy(alpha = 0.25f), radius = br * 1.4f, center = bc)
+        drawCircle(color = CharcoalStone, radius = br, center = bc)
+        drawCircle(color = bColor, radius = br, center = bc, style = Stroke(width = 3.2f))
+        for (sp in 0 until 4) {
+            val a = spin + sp * (PI.toFloat() / 2f)
+            drawLine(
+                color = ParchmentIvory.copy(alpha = 0.85f),
+                start = bc,
+                end = Offset(bc.x + cos(a) * br * 0.85f, bc.y + sin(a) * br * 0.85f),
+                strokeWidth = 2.4f,
+                cap = StrokeCap.Round
+            )
+        }
+        if (b.explosive) {
+            drawCircle(color = EmberGlow, radius = br * 0.42f, center = bc)
+        }
+    }
+
     // 9. Dash Afterimage Ghosts
     for (ghost in sim.dashGhosts) {
         val alpha = (ghost.life / ghost.maxLife).coerceIn(0f, 1f) * 0.5f
         drawCircle(color = SpectralCyan.copy(alpha = alpha), radius = minOf(w, h) * 0.032f, center = Offset(px(ghost.x), py(ghost.y)))
     }
 
-    // 10. Enemies (all 16 archetypes, variants, boss generations & animations)
+    // 10. Enemies (all 16 archetypes, distinct Variant gear/traits + cosmetic silhouettes)
     for (enemy in sim.enemies) {
         val c = Offset(px(enemy.x), py(enemy.y))
         val bossGenScale = if (enemy.kind == EnemyKind.BOSS) {
@@ -593,24 +656,6 @@ internal fun DrawScope.renderArena(
             enemy.kind == EnemyKind.PLAGUE_CARRIER -> Color(0xFF6B9E3D)
             enemy.kind == EnemyKind.HEALER_ACOLYTE -> JadeSoul
             else -> Color(0xFFB33939)
-        }
-
-        // Variant Aura Ring
-        if (enemy.variant != EnemyVariant.NORMAL) {
-            val varColor = when (enemy.variant) {
-                EnemyVariant.SWIFT -> MoltenAmber
-                EnemyVariant.ARMORED -> Color(0xFFB0C4DE)
-                EnemyVariant.VOLATILE -> CrimsonEmber
-                EnemyVariant.VAMPIRIC -> Color(0xFFE03C6E)
-                EnemyVariant.SPECTRAL -> SpectralCyan
-                EnemyVariant.NORMAL -> Color.Transparent
-            }
-            drawCircle(
-                color = varColor.copy(alpha = 0.65f),
-                radius = r * 1.32f,
-                center = c,
-                style = Stroke(width = 2.2f)
-            )
         }
 
         if (enemy.enrageApplied) {
@@ -689,6 +734,129 @@ internal fun DrawScope.renderArena(
             else -> {
                 drawCircle(color = bodyColor.copy(alpha = alphaBody), radius = r, center = c)
                 drawCircle(color = ObsidianVoid, radius = r * 0.35f, center = Offset(c.x - r * 0.25f, c.y - r * 0.1f))
+            }
+        }
+
+        // Distinct Visual Gear/Traits for EnemyVariant + Cosmetic Silhouette Variations
+        when (enemy.variant) {
+            EnemyVariant.SWIFT -> {
+                // Swept speed wings + horizontal wind streaks
+                drawLine(
+                    color = MoltenAmber,
+                    start = Offset(c.x + r * 0.2f, c.y - r * 0.8f),
+                    end = Offset(c.x + r * 1.45f, c.y - r * 1.25f),
+                    strokeWidth = 3f,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = MoltenAmber,
+                    start = Offset(c.x + r * 0.2f, c.y + r * 0.8f),
+                    end = Offset(c.x + r * 1.45f, c.y + r * 1.25f),
+                    strokeWidth = 3f,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = MoltenAmber.copy(alpha = 0.55f),
+                    start = Offset(c.x + r * 1.1f, c.y),
+                    end = Offset(c.x + r * 1.95f, c.y),
+                    strokeWidth = 2.2f,
+                    cap = StrokeCap.Round
+                )
+            }
+            EnemyVariant.ARMORED -> {
+                // Steel shoulder pauldrons & armored brow plate
+                drawRoundRect(
+                    color = Color(0xFFB8CCE0),
+                    topLeft = Offset(c.x - r * 1.15f, c.y - r * 1.05f),
+                    size = Size(r * 0.65f, r * 0.55f),
+                    cornerRadius = CornerRadius(4f, 4f)
+                )
+                drawRoundRect(
+                    color = Color(0xFFB8CCE0),
+                    topLeft = Offset(c.x + r * 0.50f, c.y - r * 1.05f),
+                    size = Size(r * 0.65f, r * 0.55f),
+                    cornerRadius = CornerRadius(4f, 4f)
+                )
+                drawCircle(
+                    color = Color(0xFFD6E4F0),
+                    radius = r * 1.12f,
+                    center = c,
+                    style = Stroke(width = 2.6f)
+                )
+            }
+            EnemyVariant.VOLATILE -> {
+                // Glowing magma cracks + pulsing blast core
+                drawLine(
+                    color = EmberGlow,
+                    start = Offset(c.x - r * 0.6f, c.y - r * 0.5f),
+                    end = Offset(c.x + r * 0.5f, c.y + r * 0.6f),
+                    strokeWidth = 2.4f
+                )
+                drawLine(
+                    color = MoltenAmber,
+                    start = Offset(c.x + r * 0.55f, c.y - r * 0.55f),
+                    end = Offset(c.x - r * 0.45f, c.y + r * 0.45f),
+                    strokeWidth = 2.2f
+                )
+                drawCircle(color = EmberGlow.copy(alpha = 0.7f), radius = r * 0.34f, center = c)
+            }
+            EnemyVariant.VAMPIRIC -> {
+                // Crimson bat wings + white fangs
+                cache.auxPath.reset()
+                cache.auxPath.moveTo(c.x, c.y - r * 0.3f)
+                cache.auxPath.lineTo(c.x + r * 1.55f, c.y - r * 1.1f)
+                cache.auxPath.lineTo(c.x + r * 1.0f, c.y + r * 0.25f)
+                cache.auxPath.close()
+                drawPath(path = cache.auxPath, color = Color(0xFFE03C6E).copy(alpha = 0.85f))
+                drawCircle(color = ParchmentIvory, radius = 2.6f, center = Offset(c.x - r * 0.38f, c.y + r * 0.25f))
+                drawCircle(color = ParchmentIvory, radius = 2.6f, center = Offset(c.x - r * 0.14f, c.y + r * 0.25f))
+            }
+            EnemyVariant.SPECTRAL -> {
+                // Spectral halo + wispy trailing ectoplasm ribbons
+                drawCircle(color = SpectralCyan.copy(alpha = 0.65f), radius = r * 1.24f, center = c, style = Stroke(width = 2f))
+                drawLine(
+                    color = SpectralCyan.copy(alpha = 0.55f),
+                    start = Offset(c.x + r * 0.7f, c.y - r * 0.3f),
+                    end = Offset(c.x + r * 1.65f, c.y - r * 0.5f),
+                    strokeWidth = 2.4f,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = SpectralCyan.copy(alpha = 0.45f),
+                    start = Offset(c.x + r * 0.7f, c.y + r * 0.3f),
+                    end = Offset(c.x + r * 1.55f, c.y + r * 0.5f),
+                    strokeWidth = 2.2f,
+                    cap = StrokeCap.Round
+                )
+            }
+            EnemyVariant.NORMAL -> {
+                // Subtle cosmetic variety per enemy instance (horns / crown spike / rune)
+                when (enemy.id % 3) {
+                    0 -> {
+                        drawLine(
+                            color = ParchmentIvory.copy(alpha = 0.7f),
+                            start = Offset(c.x - r * 0.45f, c.y - r * 0.85f),
+                            end = Offset(c.x - r * 0.75f, c.y - r * 1.32f),
+                            strokeWidth = 2.2f,
+                            cap = StrokeCap.Round
+                        )
+                        drawLine(
+                            color = ParchmentIvory.copy(alpha = 0.7f),
+                            start = Offset(c.x + r * 0.35f, c.y - r * 0.85f),
+                            end = Offset(c.x + r * 0.65f, c.y - r * 1.32f),
+                            strokeWidth = 2.2f,
+                            cap = StrokeCap.Round
+                        )
+                    }
+                    1 -> {
+                        drawCircle(
+                            color = ParchmentIvory.copy(alpha = 0.55f),
+                            radius = r * 0.25f,
+                            center = Offset(c.x, c.y - r * 0.95f)
+                        )
+                    }
+                    else -> Unit
+                }
             }
         }
 
@@ -836,6 +1004,28 @@ internal fun DrawScope.renderArena(
         drawCircle(color = spColor.copy(alpha = alpha), radius = 3.5f, center = Offset(px(sp.x), py(sp.y)))
     }
 
+    // 16b. Eclipse Fog Veil (Stage 9 & Eclipse Fog Mini-Game)
+    if (sim.fogEnabled) {
+        val fogCols = 7
+        val fogRows = 6
+        val sliceW = (1.0f - GRID_LEFT) / fogCols
+        val sliceH = 1.0f / fogRows
+        for (fc in 0 until fogCols) {
+            val fx = GRID_LEFT + (fc + 0.5f) * sliceW
+            for (fr in 0 until fogRows) {
+                val fy = (fr + 0.5f) * sliceH
+                if (!sim.isPointVisibleInFog(fx, fy)) {
+                    val drift = sin(sim.elapsedSec * 1.4f + fc + fr) * 0.04f
+                    drawRect(
+                        color = Color(0xFF0A0812).copy(alpha = (0.78f + drift).coerceIn(0.65f, 0.88f)),
+                        topLeft = Offset(px(GRID_LEFT + fc * sliceW) - 2f, py(fr * sliceH) - 2f),
+                        size = Size(sliceW * w + 4f, sliceH * h + 4f)
+                    )
+                }
+            }
+        }
+    }
+
     // 17. Floating Combat Callouts
     for (callout in sim.callouts) {
         val alpha = ((callout.life / callout.maxLife) * 255).toInt().coerceIn(0, 255)
@@ -862,11 +1052,265 @@ internal fun DrawScope.renderArena(
         cache.vignetteBrush?.let { drawRect(brush = it) }
     }
 
-    // 19. Floating Virtual Joystick Visual
+    // 19. Active Touch Drag Joystick Visual (appears ONLY when dragging!)
     if (joystickAnchor != null && joystickKnob != null) {
         drawCircle(color = ParchmentIvory.copy(alpha = 0.14f), radius = 95f, center = joystickAnchor)
         drawCircle(color = SpectralCyan.copy(alpha = 0.45f), radius = 95f, center = joystickAnchor, style = Stroke(width = 2.5f))
         drawCircle(color = MoltenAmber.copy(alpha = 0.85f), radius = 34f, center = joystickKnob)
+    }
+}
+
+private fun sentryPalette(type: SentryType, skin: SentrySkin): Pair<Color, Color> {
+    val base = when (skin) {
+        SentrySkin.RUNIC -> when (type) {
+            SentryType.HARVESTER -> JadeSoul
+            SentryType.FROST_OBELISK -> SpectralCyan
+            SentryType.BASTION_WALL -> Color(0xFF9DB5C8)
+            SentryType.EMBER_BALLISTA -> MoltenAmber
+            SentryType.LIGHTNING_SPIRE -> Color(0xFF63E6FF)
+            SentryType.VOID_MONOLITH -> ChronoViolet
+            SentryType.SUN_ALTAR -> Color(0xFFFFD166)
+            SentryType.ASH_MORTAR -> EmberGlow
+        }
+        SentrySkin.INFERNAL -> when (type) {
+            SentryType.HARVESTER, SentryType.SUN_ALTAR -> MoltenAmber
+            SentryType.FROST_OBELISK, SentryType.LIGHTNING_SPIRE -> EmberGlow
+            SentryType.BASTION_WALL -> Color(0xFFAA6852)
+            else -> CrimsonEmber
+        }
+        SentrySkin.GLACIAL -> when (type) {
+            SentryType.HARVESTER, SentryType.SUN_ALTAR -> Color(0xFF6EF3D6)
+            SentryType.FROST_OBELISK, SentryType.LIGHTNING_SPIRE -> Color(0xFF9DF2FF)
+            SentryType.BASTION_WALL -> Color(0xFFB5D8EE)
+            else -> SpectralCyan
+        }
+        SentrySkin.VOID -> when (type) {
+            SentryType.HARVESTER, SentryType.SUN_ALTAR -> ChronoViolet
+            SentryType.FROST_OBELISK, SentryType.LIGHTNING_SPIRE -> Color(0xFFBA7BFF)
+            SentryType.BASTION_WALL -> Color(0xFF8A7BB8)
+            else -> Color(0xFFE06BFF)
+        }
+    }
+    val fill = when (skin) {
+        SentrySkin.RUNIC -> CharcoalStone
+        SentrySkin.INFERNAL -> Color(0xFF281214)
+        SentrySkin.GLACIAL -> Color(0xFF102230)
+        SentrySkin.VOID -> Color(0xFF1A1026)
+    }
+    return base to fill
+}
+
+private fun DrawScope.drawRedesignedSentry(
+    s: PlacedSentry,
+    c: Offset,
+    r: Float,
+    baseColor: Color,
+    bodyFill: Color,
+    skin: SentrySkin,
+    elapsedSec: Float,
+    cache: ArenaRenderCache
+) {
+    val tierRingColor = when {
+        s.level >= 3 -> ParchmentIvory.copy(alpha = 0.80f)
+        s.level == 2 -> MoltenAmber.copy(alpha = 0.80f)
+        else -> baseColor.copy(alpha = 0.35f)
+    }
+    if (s.level >= 2) {
+        drawCircle(color = tierRingColor, radius = r * 1.24f, center = c, style = Stroke(width = 2f))
+    }
+
+    when (s.type) {
+        SentryType.HARVESTER -> {
+            // Chalice stone base + 4 glowing petals + floating pulsing Essence sphere
+            drawCircle(color = bodyFill, radius = r * 0.92f, center = c)
+            drawCircle(color = baseColor, radius = r * 0.92f, center = c, style = Stroke(width = 2.6f))
+            for (petal in 0 until 4) {
+                val angle = petal * (PI / 2.0) + PI / 4.0
+                val px = c.x + (cos(angle) * r * 0.72f).toFloat()
+                val py = c.y + (sin(angle) * r * 0.72f).toFloat()
+                drawCircle(color = baseColor.copy(alpha = 0.85f), radius = r * 0.34f, center = Offset(px, py))
+            }
+            val bobY = sin(s.pulseAnim) * r * 0.14f
+            drawCircle(color = ParchmentIvory, radius = r * 0.42f, center = Offset(c.x, c.y - bobY))
+            drawCircle(color = MoltenAmber, radius = r * 0.24f, center = Offset(c.x, c.y - bobY))
+        }
+        SentryType.FROST_OBELISK -> {
+            // Hexagonal frost plinth + pointed crystal obelisk + right-facing ice nozzle
+            cache.hexPath.reset()
+            for (i in 0 until 6) {
+                val a = Math.toRadians((i * 60).toDouble())
+                val hx = c.x + (cos(a) * r * 0.95f).toFloat()
+                val hy = c.y + (sin(a) * r * 0.95f).toFloat()
+                if (i == 0) cache.hexPath.moveTo(hx, hy) else cache.hexPath.lineTo(hx, hy)
+            }
+            cache.hexPath.close()
+            drawPath(path = cache.hexPath, color = bodyFill)
+            drawPath(path = cache.hexPath, color = baseColor, style = Stroke(width = 2.8f))
+            cache.diamondPath.reset()
+            cache.diamondPath.moveTo(c.x, c.y - r * 1.15f)
+            cache.diamondPath.lineTo(c.x + r * 0.55f, c.y)
+            cache.diamondPath.lineTo(c.x, c.y + r * 0.75f)
+            cache.diamondPath.lineTo(c.x - r * 0.55f, c.y)
+            cache.diamondPath.close()
+            drawPath(path = cache.diamondPath, color = baseColor.copy(alpha = 0.82f))
+            drawLine(
+                color = ParchmentIvory,
+                start = Offset(c.x + r * 0.2f, c.y),
+                end = Offset(c.x + r * 1.22f, c.y),
+                strokeWidth = 4.5f,
+                cap = StrokeCap.Round
+            )
+        }
+        SentryType.BASTION_WALL -> {
+            // Fortified shield tower + riveted iron bands + 3 front spikes facing right
+            drawRoundRect(
+                color = bodyFill,
+                topLeft = Offset(c.x - r * 0.88f, c.y - r * 1.22f),
+                size = Size(r * 1.65f, r * 2.44f),
+                cornerRadius = CornerRadius(9f, 9f)
+            )
+            drawRoundRect(
+                color = baseColor,
+                topLeft = Offset(c.x - r * 0.88f, c.y - r * 1.22f),
+                size = Size(r * 1.65f, r * 2.44f),
+                cornerRadius = CornerRadius(9f, 9f),
+                style = Stroke(width = 3.4f)
+            )
+            drawLine(
+                color = MoltenAmber.copy(alpha = 0.8f),
+                start = Offset(c.x - r * 0.2f, c.y - r * 0.9f),
+                end = Offset(c.x - r * 0.2f, c.y + r * 0.9f),
+                strokeWidth = 3f
+            )
+            listOf(-0.65f, 0f, 0.65f).forEach { sy ->
+                drawLine(
+                    color = baseColor,
+                    start = Offset(c.x + r * 0.72f, c.y + r * sy),
+                    end = Offset(c.x + r * 1.18f, c.y + r * sy),
+                    strokeWidth = 3.5f,
+                    cap = StrokeCap.Round
+                )
+            }
+        }
+        SentryType.EMBER_BALLISTA -> {
+            // Crossbow turret: curved bow arms, bowstring, and glowing fire bolt aimed right
+            drawCircle(color = bodyFill, radius = r * 0.75f, center = c)
+            drawCircle(color = BorderRune, radius = r * 0.75f, center = c, style = Stroke(width = 2.2f))
+            drawLine(
+                color = baseColor,
+                start = Offset(c.x + r * 0.2f, c.y - r * 1.08f),
+                end = Offset(c.x + r * 0.78f, c.y - r * 0.25f),
+                strokeWidth = 4.2f,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = baseColor,
+                start = Offset(c.x + r * 0.2f, c.y + r * 1.08f),
+                end = Offset(c.x + r * 0.78f, c.y + r * 0.25f),
+                strokeWidth = 4.2f,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = ParchmentIvory.copy(alpha = 0.75f),
+                start = Offset(c.x + r * 0.2f, c.y - r * 1.02f),
+                end = Offset(c.x + r * 0.2f, c.y + r * 1.02f),
+                strokeWidth = 1.6f
+            )
+            drawLine(
+                color = EmberGlow,
+                start = Offset(c.x - r * 0.55f, c.y),
+                end = Offset(c.x + r * 1.28f, c.y),
+                strokeWidth = 4.5f,
+                cap = StrokeCap.Round
+            )
+            drawCircle(color = ParchmentIvory, radius = 3.5f, center = Offset(c.x + r * 1.28f, c.y))
+        }
+        SentryType.LIGHTNING_SPIRE -> {
+            // Stepped conductive pylon + twin Tesla horns + mini crackling arc
+            drawCircle(color = bodyFill, radius = r * 0.88f, center = c)
+            drawCircle(color = baseColor, radius = r * 0.88f, center = c, style = Stroke(width = 2.6f))
+            val tipTop = Offset(c.x + r * 0.35f, c.y - r * 1.15f)
+            val tipBot = Offset(c.x + r * 0.35f, c.y + r * 1.15f)
+            drawLine(color = baseColor, start = c, end = tipTop, strokeWidth = 3.8f, cap = StrokeCap.Round)
+            drawLine(color = baseColor, start = c, end = tipBot, strokeWidth = 3.8f, cap = StrokeCap.Round)
+            drawCircle(color = ParchmentIvory, radius = 4f, center = tipTop)
+            drawCircle(color = ParchmentIvory, radius = 4f, center = tipBot)
+            val jitter = sin(elapsedSec * 18f + s.id) * r * 0.3f
+            drawLine(
+                color = SpectralCyan,
+                start = tipTop,
+                end = Offset(c.x + r * 0.55f + jitter, c.y),
+                strokeWidth = 2f
+            )
+            drawLine(
+                color = SpectralCyan,
+                start = Offset(c.x + r * 0.55f + jitter, c.y),
+                end = tipBot,
+                strokeWidth = 2f
+            )
+        }
+        SentryType.VOID_MONOLITH -> {
+            // Gravitational pulse ring + levitating diamond shard + 2 orbiting satellites
+            drawCircle(color = baseColor.copy(alpha = 0.45f), radius = r * 1.15f, center = c, style = Stroke(width = 1.8f))
+            cache.diamondPath.reset()
+            cache.diamondPath.moveTo(c.x, c.y - r * 1.15f)
+            cache.diamondPath.lineTo(c.x + r * 0.85f, c.y)
+            cache.diamondPath.lineTo(c.x, c.y + r * 1.15f)
+            cache.diamondPath.lineTo(c.x - r * 0.85f, c.y)
+            cache.diamondPath.close()
+            drawPath(path = cache.diamondPath, color = bodyFill)
+            drawPath(path = cache.diamondPath, color = baseColor, style = Stroke(width = 3f))
+            drawCircle(color = baseColor, radius = r * 0.32f, center = c)
+            for (sat in 0 until 2) {
+                val a = elapsedSec * 3.2f + sat * PI.toFloat()
+                drawCircle(
+                    color = ParchmentIvory,
+                    radius = 3.6f,
+                    center = Offset(c.x + cos(a) * r * 1.05f, c.y + sin(a) * r * 1.05f)
+                )
+            }
+        }
+        SentryType.SUN_ALTAR -> {
+            // 8-ray golden sun altar + warm radiant aura
+            drawCircle(color = bodyFill, radius = r * 0.86f, center = c)
+            for (ray in 0 until 8) {
+                val a = (ray * PI / 4.0 + elapsedSec * 0.5f).toFloat()
+                drawLine(
+                    color = baseColor,
+                    start = Offset(c.x + cos(a) * r * 0.5f, c.y + sin(a) * r * 0.5f),
+                    end = Offset(c.x + cos(a) * r * 1.24f, c.y + sin(a) * r * 1.24f),
+                    strokeWidth = 3f,
+                    cap = StrokeCap.Round
+                )
+            }
+            drawCircle(color = baseColor, radius = r * 0.55f, center = c)
+            drawCircle(color = ParchmentIvory, radius = r * 0.25f, center = c)
+        }
+        SentryType.ASH_MORTAR -> {
+            // Heavy armored tripod base + angled siege cannon barrel aimed up-right
+            drawCircle(color = bodyFill, radius = r * 1.02f, center = c)
+            drawCircle(color = baseColor, radius = r * 1.02f, center = c, style = Stroke(width = 3.2f))
+            val muzzle = Offset(c.x + r * 1.05f, c.y - r * 0.72f)
+            drawLine(
+                color = CharcoalStone,
+                start = Offset(c.x - r * 0.25f, c.y + r * 0.15f),
+                end = muzzle,
+                strokeWidth = r * 0.65f,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = baseColor,
+                start = Offset(c.x - r * 0.25f, c.y + r * 0.15f),
+                end = muzzle,
+                strokeWidth = r * 0.42f,
+                cap = StrokeCap.Round
+            )
+            drawCircle(color = EmberGlow, radius = r * 0.24f, center = muzzle)
+        }
+    }
+
+    if (skin == SentrySkin.VOID) {
+        drawCircle(color = ChronoViolet.copy(alpha = 0.45f), radius = r * 1.38f, center = c, style = Stroke(width = 1.4f))
     }
 }
 

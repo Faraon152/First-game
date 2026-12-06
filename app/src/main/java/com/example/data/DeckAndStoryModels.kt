@@ -107,15 +107,15 @@ val STORY_STAGES: List<StoryStage> = listOf(
         stageNumber = 3,
         storyChapterRu = "Акт I • Тень у Внешних Врат",
         storySpeakerRu = "Наставник Варен",
-        storyDialogueRu = "«Мост за спиной рушится. Гидра Деления питается паникой — дроби её эха на каждой линии!»",
-        mechanic = StoryStageMechanic.NONE,
+        storyDialogueRu = "«Двор заставлен древними урнами! Разбивай их касанием — внутри прячутся как союзные стражи, так и засады!»",
+        mechanic = StoryStageMechanic.VASEBREAKER_PUZZLE,
         sector = SectorConfig(
             id = "story_3",
-            nameRu = "Этап 3: Рубеж Дробления",
-            difficultyLabelRu = "ТЯЖЁЛАЯ",
-            loreRu = "Первый крупный босс кампании! После гибели Гидра делится на 2 эха, а затем на 5 фантомов.",
-            wavesCount = 6,
-            difficultyMultiplier = 1.38f,
+            nameRu = "Этап 3: Зал Тайных Урн",
+            difficultyLabelRu = "ПАЗЛ • ТЯЖ.",
+            loreRu = "Головоломка «Урны Пепла»: вскройте 12 запечатанных урн на поле и добейте финальную Гидру.",
+            wavesCount = 3,
+            difficultyMultiplier = 1.25f,
             recommendedPower = 3,
             rewardMultiplier = 1.25f,
             bossTitleRu = "Гидра Деления",
@@ -123,10 +123,10 @@ val STORY_STAGES: List<StoryStage> = listOf(
             storyStageNumber = 3,
             preferredTheme = ArenaTheme.CRIMSON_RIFT,
             unlockRewardSummaryRu = "Награда: предмет «Руническая Мина»",
-            stageMechanic = StoryStageMechanic.NONE
+            stageMechanic = StoryStageMechanic.VASEBREAKER_PUZZLE
         ),
         rewardCardIds = listOf("I:${TacticalItemType.ASH_MINE.name}"),
-        bonusShards = 35L
+        bonusShards = 36L
     ),
     StoryStage(
         stageNumber = 4,
@@ -137,12 +137,12 @@ val STORY_STAGES: List<StoryStage> = listOf(
         sector = SectorConfig(
             id = "story_4",
             nameRu = "Этап 4: Хроно-Склеп",
-            difficultyLabelRu = "ЛЁГКАЯ+",
+            difficultyLabelRu = "СРЕДНЯЯ+",
             loreRu = "На арене появляются Хроно-Кристаллы: касайтесь их для ледяной волны и убейте 8 врагов в Хроно.",
             wavesCount = 6,
-            difficultyMultiplier = 1.28f,
+            difficultyMultiplier = 1.30f,
             recommendedPower = 4,
-            rewardMultiplier = 1.20f,
+            rewardMultiplier = 1.25f,
             bossTitleRu = "Архитектор Разлома",
             bossArchetype = BossArchetype.CHRONO_ARCHITECT,
             storyStageNumber = 4,
@@ -157,29 +157,29 @@ val STORY_STAGES: List<StoryStage> = listOf(
         stageNumber = 5,
         storyChapterRu = "Акт II • Разлом Хроно-Склепа",
         storySpeakerRu = "Архивариус Лира",
-        storyDialogueRu = "«Стальной строй Щитоносцев идёт стеной. Пробей их броню сквозными болтами Пепельной Баллисты!»",
-        mechanic = StoryStageMechanic.NONE,
+        storyDialogueRu = "«Потоки эссенции сорвало! Но древний Конвейер Цитадели подаёт стражей и мины прямо в руки — абсолютно бесплатно!»",
+        mechanic = StoryStageMechanic.CONVEYOR_BELT,
         sector = SectorConfig(
             id = "story_5",
-            nameRu = "Этап 5: Коридор Бездны",
-            difficultyLabelRu = "СРЕДНЯЯ",
-            loreRu = "Пробивайте строй Щитоносцев и Чумных Носителей сквозными залпами Баллист.",
-            wavesCount = 7,
-            difficultyMultiplier = 1.52f,
+            nameRu = "Этап 5: Рунический Конвейер",
+            difficultyLabelRu = "МИНИ-ИГРА",
+            loreRu = "Конвейерная оборона: получайте случайные башни и свитки бесплатно с движущейся ленты.",
+            wavesCount = 6,
+            difficultyMultiplier = 1.42f,
             recommendedPower = 6,
-            rewardMultiplier = 1.38f,
+            rewardMultiplier = 1.40f,
             bossTitleRu = "Архитектор Разлома",
             bossArchetype = BossArchetype.CHRONO_ARCHITECT,
             storyStageNumber = 5,
             preferredTheme = ArenaTheme.CHRONO_CRYPT,
             unlockRewardSummaryRu = "Награда: «Хроно-Капкан» и «Фляга Эссенции»",
-            stageMechanic = StoryStageMechanic.NONE
+            stageMechanic = StoryStageMechanic.CONVEYOR_BELT
         ),
         rewardCardIds = listOf(
             "I:${TacticalItemType.CHRONO_TRAP.name}",
             "I:${TacticalItemType.ESSENCE_VIAL.name}"
         ),
-        bonusShards = 38L
+        bonusShards = 40L
     ),
     StoryStage(
         stageNumber = 6,
@@ -192,10 +192,10 @@ val STORY_STAGES: List<StoryStage> = listOf(
             nameRu = "Этап 6: Башня Времени",
             difficultyLabelRu = "ТЯЖЁЛАЯ",
             loreRu = "Запечатайте 3 Маяка Разлома на поле (касанием или нажатием) — каждый маяк бьёт по врагам и даёт эссенцию.",
-            wavesCount = 8,
-            difficultyMultiplier = 1.74f,
+            wavesCount = 7,
+            difficultyMultiplier = 1.65f,
             recommendedPower = 8,
-            rewardMultiplier = 1.65f,
+            rewardMultiplier = 1.60f,
             bossTitleRu = "Архитектор Разлома",
             bossArchetype = BossArchetype.CHRONO_ARCHITECT,
             storyStageNumber = 6,
@@ -208,25 +208,25 @@ val STORY_STAGES: List<StoryStage> = listOf(
     ),
     StoryStage(
         stageNumber = 7,
-        storyChapterRu = "Акт III • Сердце Пепельной Кузницы",
+        storyChapterRu = "Акт III • Переправа и Тени",
         storySpeakerRu = "Голос Цитадели",
-        storyDialogueRu = "«За стеной льда бушуют Берсерки и Морозные Ткачи. Наконец Грозовой Шпиль может обрушить на них небо!»",
-        mechanic = StoryStageMechanic.NONE,
+        storyDialogueRu = "«Линии забиты роем Скарабеев! Запускай катящиеся Бастионные Щиты — они сносят ряды и отскакивают между линиями!»",
+        mechanic = StoryStageMechanic.RUNE_BOWLING,
         sector = SectorConfig(
             id = "story_7",
-            nameRu = "Этап 7: Ледяной Рубеж",
-            difficultyLabelRu = "КОШМАР",
-            loreRu = "Морозные Ткачи и Берсерки прорывают защиту. Пора использовать цепные молнии!",
-            wavesCount = 9,
-            difficultyMultiplier = 1.94f,
-            recommendedPower = 11,
-            rewardMultiplier = 1.90f,
+            nameRu = "Этап 7: Таран Бастиона",
+            difficultyLabelRu = "БОЛИНГ • СРЕД.",
+            loreRu = "Мини-игра «Таран»: бесплатные катящиеся щиты и огненные сферы отскакивают от врагов по диагонали.",
+            wavesCount = 7,
+            difficultyMultiplier = 1.72f,
+            recommendedPower = 10,
+            rewardMultiplier = 1.78f,
             bossTitleRu = "Повелитель Врат",
             bossArchetype = BossArchetype.REAPER_OVERLORD,
             storyStageNumber = 7,
             preferredTheme = ArenaTheme.FROST_KEEP,
             unlockRewardSummaryRu = "Награда: «Алтарь Ярости» и «Печать Починки»",
-            stageMechanic = StoryStageMechanic.NONE
+            stageMechanic = StoryStageMechanic.RUNE_BOWLING
         ),
         rewardCardIds = listOf(
             "S:${SentryType.SUN_ALTAR.name}",
@@ -236,7 +236,7 @@ val STORY_STAGES: List<StoryStage> = listOf(
     ),
     StoryStage(
         stageNumber = 8,
-        storyChapterRu = "Акт III • Сердце Пепельной Кузницы",
+        storyChapterRu = "Акт III • Переправа и Тени",
         storySpeakerRu = "Голос Цитадели",
         storyDialogueRu = "«Повелитель Врат вбил в камень два Кровавых Тотема — пока они стоят, орда несётся на +22% быстрее. Сокруши их!»",
         mechanic = StoryStageMechanic.DESTROY_BLOOD_TOTEMS,
@@ -245,10 +245,10 @@ val STORY_STAGES: List<StoryStage> = listOf(
             nameRu = "Этап 8: Трон Жнеца",
             difficultyLabelRu = "ТЯЖЁЛАЯ+",
             loreRu = "Разрушьте 2 Кровавых Тотема на арене (касанием или нажатием), чтобы остановить ярость орды.",
-            wavesCount = 10,
-            difficultyMultiplier = 2.16f,
-            recommendedPower = 14,
-            rewardMultiplier = 2.20f,
+            wavesCount = 9,
+            difficultyMultiplier = 1.98f,
+            recommendedPower = 13,
+            rewardMultiplier = 2.05f,
             bossTitleRu = "Повелитель Врат",
             bossArchetype = BossArchetype.REAPER_OVERLORD,
             storyStageNumber = 8,
@@ -264,56 +264,184 @@ val STORY_STAGES: List<StoryStage> = listOf(
     ),
     StoryStage(
         stageNumber = 9,
-        storyChapterRu = "Акт III • Сердце Пепельной Кузницы",
+        storyChapterRu = "Акт III • Переправа и Тени",
         storySpeakerRu = "Наставник Варен",
-        storyDialogueRu = "«Кузница пылает, с неба сыплются метеоры и золотые искры. Удержи Врата выше 60% прочности — и Владыка дрогнет!»",
-        mechanic = StoryStageMechanic.ASH_STORM_SURVIVE_GATE,
+        storyDialogueRu = "«Мгла Затмения накрыла восточный рубеж! Ставь Алтари Ярости и двигай Хранителя вперёд — свет рассеет тень!»",
+        mechanic = StoryStageMechanic.ECLIPSE_FOG,
         sector = SectorConfig(
             id = "story_9",
-            nameRu = "Этап 9: Кузница Пепла",
-            difficultyLabelRu = "КОШМАР+",
-            loreRu = "Пепельная буря осыпает поле искрами! Удержите Врата выше 60% HP ради награды стойкости.",
-            wavesCount = 12,
-            difficultyMultiplier = 2.42f,
-            recommendedPower = 17,
-            rewardMultiplier = 2.55f,
+            nameRu = "Этап 9: Мгла Затмения",
+            difficultyLabelRu = "ТУМАН • КОШМ.",
+            loreRu = "Пелена затмения скрывает правые клетки. Хранитель и Алтари Ярости прорезают обзор в тумане.",
+            wavesCount = 10,
+            difficultyMultiplier = 2.18f,
+            recommendedPower = 15,
+            rewardMultiplier = 2.28f,
             bossTitleRu = "Владыка Пепла",
             bossArchetype = BossArchetype.ASH_EMPEROR,
             storyStageNumber = 9,
-            preferredTheme = ArenaTheme.ASH_BASTION,
+            preferredTheme = ArenaTheme.VOID_SANCTUM,
             unlockRewardSummaryRu = "Награда: «Пепельная Мортира» и «Свиток Метеора»",
-            stageMechanic = StoryStageMechanic.ASH_STORM_SURVIVE_GATE
+            stageMechanic = StoryStageMechanic.ECLIPSE_FOG
         ),
         rewardCardIds = listOf(
             "S:${SentryType.ASH_MORTAR.name}",
             "I:${TacticalItemType.METEOR_SCROLL.name}"
         ),
-        bonusShards = 78L
+        bonusShards = 72L
     ),
     StoryStage(
         stageNumber = 10,
-        storyChapterRu = "Акт III • Сердце Пепельной Кузницы",
+        storyChapterRu = "Акт IV • Сердце Пепельной Кузницы",
+        storySpeakerRu = "Наставник Варен",
+        storyDialogueRu = "«Кузница пылает, с неба сыплются метеоры и золотые искры. Удержи Врата выше 60% прочности — и Владыка дрогнет!»",
+        mechanic = StoryStageMechanic.ASH_STORM_SURVIVE_GATE,
+        sector = SectorConfig(
+            id = "story_10",
+            nameRu = "Этап 10: Кузница Пепла",
+            difficultyLabelRu = "КОШМАР+",
+            loreRu = "Пепельная буря осыпает поле искрами! Удержите Врата выше 60% HP ради награды стойкости.",
+            wavesCount = 11,
+            difficultyMultiplier = 2.38f,
+            recommendedPower = 17,
+            rewardMultiplier = 2.55f,
+            bossTitleRu = "Владыка Пепла",
+            bossArchetype = BossArchetype.ASH_EMPEROR,
+            storyStageNumber = 10,
+            preferredTheme = ArenaTheme.ASH_BASTION,
+            unlockRewardSummaryRu = "+82 Осколка Пепла и путь в Порталы",
+            stageMechanic = StoryStageMechanic.ASH_STORM_SURVIVE_GATE
+        ),
+        rewardCardIds = emptyList(),
+        bonusShards = 82L
+    ),
+    StoryStage(
+        stageNumber = 11,
+        storyChapterRu = "Акт IV • Сердце Пепельной Кузницы",
+        storySpeakerRu = "Архивариус Лира",
+        storyDialogueRu = "«Пространство трещит: на поле открылись парные Порталы! Снаряды в один портал вылетают на другую линию!»",
+        mechanic = StoryStageMechanic.PORTAL_COMBAT,
+        sector = SectorConfig(
+            id = "story_11",
+            nameRu = "Этап 11: Порталы Разлома",
+            difficultyLabelRu = "ПАЗЛ • ЛЕГ.",
+            loreRu = "Бирюзовые и астральные порталы связывают разные линии: перенаправляйте залпы башен во фланг орды.",
+            wavesCount = 12,
+            difficultyMultiplier = 2.55f,
+            recommendedPower = 19,
+            rewardMultiplier = 2.85f,
+            bossTitleRu = "Абсолют Хроно-Врат",
+            bossArchetype = BossArchetype.GATE_ABSOLUTE,
+            storyStageNumber = 11,
+            preferredTheme = ArenaTheme.CHRONO_CRYPT,
+            unlockRewardSummaryRu = "+95 Осколков Пепла",
+            stageMechanic = StoryStageMechanic.PORTAL_COMBAT
+        ),
+        rewardCardIds = emptyList(),
+        bonusShards = 95L
+    ),
+    StoryStage(
+        stageNumber = 12,
+        storyChapterRu = "Акт IV • Сердце Пепельной Кузницы",
         storySpeakerRu = "Голос Цитадели",
         storyDialogueRu = "«Абсолют Хроно-Врат у порога. Зажги три Якоря Реальности на поле битвы, чтобы расколоть его вечный щит!»",
         mechanic = StoryStageMechanic.ACTIVATE_REALITY_PYLONS,
         sector = SectorConfig(
-            id = "story_10",
-            nameRu = "Этап 10: Финал Абсолюта",
+            id = "story_12",
+            nameRu = "Этап 12: Финал Абсолюта",
             difficultyLabelRu = "ЛЕГЕНДА",
             loreRu = "Активируйте 3 Якоря Реальности (касанием или нажатием), чтобы разбить щит Абсолюта Хроно-Врат!",
             wavesCount = 14,
-            difficultyMultiplier = 2.75f,
-            recommendedPower = 21,
-            rewardMultiplier = 3.25f,
+            difficultyMultiplier = 2.80f,
+            recommendedPower = 22,
+            rewardMultiplier = 3.40f,
             bossTitleRu = "Абсолют Хроно-Врат",
             bossArchetype = BossArchetype.GATE_ABSOLUTE,
-            storyStageNumber = 10,
+            storyStageNumber = 12,
             preferredTheme = ArenaTheme.VOID_SANCTUM,
-            unlockRewardSummaryRu = "Титул Легенды Цитадели и +120 Осколков",
+            unlockRewardSummaryRu = "Титул Легенды Цитадели и +140 Осколков",
             stageMechanic = StoryStageMechanic.ACTIVATE_REALITY_PYLONS
         ),
         rewardCardIds = emptyList(),
-        bonusShards = 120L
+        bonusShards = 140L
+    )
+)
+
+val MINIGAME_SECTORS: List<SectorConfig> = listOf(
+    SectorConfig(
+        id = "mini_vasebreaker",
+        nameRu = "Урны Пепла (Пазл)",
+        difficultyLabelRu = "ПАЗЛ",
+        loreRu = "Разбивайте 12 запечатанных урн по всей арене: внутри спрятаны бесплатные башни, сфера или враги!",
+        wavesCount = 3,
+        difficultyMultiplier = 1.25f,
+        recommendedPower = 2,
+        rewardMultiplier = 1.35f,
+        bossTitleRu = "Гидра Деления",
+        bossArchetype = BossArchetype.SPLITTER,
+        preferredTheme = ArenaTheme.CRIMSON_RIFT,
+        unlockRewardSummaryRu = "Режим-головоломка по мотивам PvZ",
+        stageMechanic = StoryStageMechanic.VASEBREAKER_PUZZLE
+    ),
+    SectorConfig(
+        id = "mini_conveyor",
+        nameRu = "Рунический Конвейер",
+        difficultyLabelRu = "КОНВЕЙЕР",
+        loreRu = "Без эссенции! Бесплатные стражи и заклинания непрерывно подъезжают по ленте.",
+        wavesCount = 6,
+        difficultyMultiplier = 1.45f,
+        recommendedPower = 4,
+        rewardMultiplier = 1.50f,
+        bossTitleRu = "Архитектор Разлома",
+        bossArchetype = BossArchetype.CHRONO_ARCHITECT,
+        preferredTheme = ArenaTheme.CHRONO_CRYPT,
+        unlockRewardSummaryRu = "Случайные бесплатные карты с ленты",
+        stageMechanic = StoryStageMechanic.CONVEYOR_BELT
+    ),
+    SectorConfig(
+        id = "mini_bowling",
+        nameRu = "Таран Бастиона",
+        difficultyLabelRu = "БОЛИНГ",
+        loreRu = "Катящиеся щиты и взрывные сферы рикошетят по диагонали, сметая орды скарабеев!",
+        wavesCount = 6,
+        difficultyMultiplier = 1.55f,
+        recommendedPower = 5,
+        rewardMultiplier = 1.65f,
+        bossTitleRu = "Повелитель Врат",
+        bossArchetype = BossArchetype.REAPER_OVERLORD,
+        preferredTheme = ArenaTheme.FROST_KEEP,
+        unlockRewardSummaryRu = "Рикошетящие щиты и бомбы",
+        stageMechanic = StoryStageMechanic.RUNE_BOWLING
+    ),
+    SectorConfig(
+        id = "mini_fog",
+        nameRu = "Мгла Затмения",
+        difficultyLabelRu = "ТУМАН",
+        loreRu = "Ночная оборона в плотном тумане. Освещайте правый фланг Хранителем и Алтарями Ярости.",
+        wavesCount = 8,
+        difficultyMultiplier = 1.85f,
+        recommendedPower = 9,
+        rewardMultiplier = 1.95f,
+        bossTitleRu = "Владыка Пепла",
+        bossArchetype = BossArchetype.ASH_EMPEROR,
+        preferredTheme = ArenaTheme.VOID_SANCTUM,
+        unlockRewardSummaryRu = "Ночная битва с живым туманом",
+        stageMechanic = StoryStageMechanic.ECLIPSE_FOG
+    ),
+    SectorConfig(
+        id = "mini_portals",
+        nameRu = "Порталы Разлома",
+        difficultyLabelRu = "ПОРТАЛЫ",
+        loreRu = "Связки бирюзовых и фиолетовых порталов перебрасывают выстрелы башен на соседние линии.",
+        wavesCount = 8,
+        difficultyMultiplier = 2.00f,
+        recommendedPower = 11,
+        rewardMultiplier = 2.15f,
+        bossTitleRu = "Абсолют Хроно-Врат",
+        bossArchetype = BossArchetype.GATE_ABSOLUTE,
+        preferredTheme = ArenaTheme.CHRONO_CRYPT,
+        unlockRewardSummaryRu = "Тактические порталы между линиями",
+        stageMechanic = StoryStageMechanic.PORTAL_COMBAT
     )
 )
 
@@ -350,6 +478,7 @@ data class StoryDeckPersistenceState(
     val mode: GameMode = GameMode.STORY,
     val completedStoryStages: Int = 0,
     val selectedStoryStage: Int = 1,
+    val selectedMinigameId: String = MINIGAME_SECTORS.first().id,
     val storyDeckIds: List<String> = listOf("S:${SentryType.FROST_OBELISK.name}"),
     val wavesDeckIds: List<String> = DEFAULT_WAVES_DECK_IDS
 )
@@ -360,14 +489,14 @@ object StoryDeckStorage {
 
     fun load(prefs: SharedPreferences, sessionKey: String): StoryDeckPersistenceState {
         val key = sanitize(sessionKey)
-        val mode = if (prefs.getString("mode_$key", GameMode.STORY.name) == GameMode.WAVES.name) {
-            GameMode.WAVES
-        } else {
-            GameMode.STORY
-        }
+        val rawMode = prefs.getString("mode_$key", GameMode.STORY.name)
+        val mode = GameMode.entries.firstOrNull { it.name == rawMode } ?: GameMode.STORY
         val completed = prefs.getInt("story_done_$key", 0).coerceIn(0, STORY_STAGES.size)
         val maxStage = (completed + 1).coerceIn(1, STORY_STAGES.size)
         val selectedStage = prefs.getInt("story_sel_$key", maxStage).coerceIn(1, maxStage)
+        val savedMinigame = prefs.getString("minigame_sel_$key", MINIGAME_SECTORS.first().id)
+            ?.takeIf { id -> MINIGAME_SECTORS.any { it.id == id } }
+            ?: MINIGAME_SECTORS.first().id
 
         val unlockedStory = DeckCodec.unlockedStoryCardIds(completed)
         val savedStoryDeck = DeckCodec.decodeList(prefs.getString("deck_story_$key", null))
@@ -381,6 +510,7 @@ object StoryDeckStorage {
             mode = mode,
             completedStoryStages = completed,
             selectedStoryStage = selectedStage,
+            selectedMinigameId = savedMinigame,
             storyDeckIds = storyDeck,
             wavesDeckIds = wavesDeck
         )
@@ -392,6 +522,7 @@ object StoryDeckStorage {
             .putString("mode_$key", state.mode.name)
             .putInt("story_done_$key", state.completedStoryStages)
             .putInt("story_sel_$key", state.selectedStoryStage)
+            .putString("minigame_sel_$key", state.selectedMinigameId)
             .putString("deck_story_$key", DeckCodec.encodeList(state.storyDeckIds))
             .putString("deck_waves_$key", DeckCodec.encodeList(state.wavesDeckIds))
             .apply()

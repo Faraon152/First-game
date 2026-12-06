@@ -403,6 +403,10 @@ class GameSimulationTest {
         assertTrue("S:${SentryType.HARVESTER.name}" in unlocked1)
         assertFalse("S:${SentryType.BASTION_WALL.name}" in unlocked1)
 
+        val unlocked2 = com.example.data.DeckCodec.unlockedStoryCardIds(2)
+        assertTrue("S:${SentryType.BASTION_WALL.name}" in unlocked2)
+        assertFalse("I:${com.example.data.TacticalItemType.ASH_MINE.name}" in unlocked2)
+
         val unlocked3 = com.example.data.DeckCodec.unlockedStoryCardIds(3)
         assertTrue("S:${SentryType.BASTION_WALL.name}" in unlocked3)
         assertTrue("I:${com.example.data.TacticalItemType.ASH_MINE.name}" in unlocked3)
@@ -496,19 +500,27 @@ class GameSimulationTest {
     @Test
     fun storyStagesSelectivelyEnableUniqueMechanicsAndInteractiveObjects() {
         val stages = com.example.data.STORY_STAGES
+        assertEquals(12, stages.size)
         assertEquals(com.example.data.StoryStageMechanic.NONE, stages[0].mechanic)
         assertEquals(com.example.data.StoryStageMechanic.BUILD_HARVESTERS, stages[1].mechanic)
-        assertEquals(com.example.data.StoryStageMechanic.NONE, stages[2].mechanic)
+        assertEquals(com.example.data.StoryStageMechanic.VASEBREAKER_PUZZLE, stages[2].mechanic)
         assertEquals(com.example.data.StoryStageMechanic.CHRONO_CRYSTALS_AND_KILLS, stages[3].mechanic)
+        assertEquals(com.example.data.StoryStageMechanic.CONVEYOR_BELT, stages[4].mechanic)
+        assertEquals(com.example.data.StoryStageMechanic.RUNE_BOWLING, stages[6].mechanic)
         assertEquals(com.example.data.StoryStageMechanic.DESTROY_BLOOD_TOTEMS, stages[7].mechanic)
+        assertEquals(com.example.data.StoryStageMechanic.ECLIPSE_FOG, stages[8].mechanic)
+        assertEquals(com.example.data.StoryStageMechanic.PORTAL_COMBAT, stages[10].mechanic)
 
-        // Stage 2: building 2 Harvesters completes BUILD_HARVESTERS and grants +60 essence
+        // Stage 2: building 2 Harvesters (waiting for placement cooldown between identical towers) completes objective
         val stage2 = stages[1].sector
         val sim2 = GameSimulation(stage2, testProfile(), layoutSeed = 4L)
         sim2.essence = 500
         assertTrue(sim2.tryPlaceOrReclaimSentry(1, 0, SentryType.HARVESTER, false))
         assertEquals(1, sim2.stageObjectiveProgress)
         assertFalse(sim2.stageObjectiveCompleted)
+        // Immediate duplicate placement blocked by placement cooldown
+        assertFalse(sim2.tryPlaceOrReclaimSentry(2, 0, SentryType.HARVESTER, false))
+        repeat(90) { sim2.step(0.05f) }
         val essenceBeforeSecond = sim2.essence
         assertTrue(sim2.tryPlaceOrReclaimSentry(2, 0, SentryType.HARVESTER, false))
         assertTrue(sim2.stageObjectiveCompleted)
@@ -546,5 +558,117 @@ class GameSimulationTest {
             kotlin.math.abs(sim.laneCenterY(lane) - phantom.y)
         }
         assertEquals(nearestLane, phantom.lane)
+    }
+
+    @Test
+    fun speedMultiplierRunsUpToFiveSubStepsAndTowerCooldownsRecover() {
+        val sector = GAME_SECTORS.first()
+        val sim1 = GameSimulation(sector, testProfile(), layoutSeed = 31L)
+        val sim5 = GameSimulation(sector, testProfile(), layoutSeed = 31L)
+        sim5.selectSpeedMultiplier(5)
+        assertEquals(5, sim5.speedMultiplier)
+        assertTrue(sim5.doubleSpeedEnabled)
+
+        repeat(10) {
+            sim1.step(0.02f)
+            sim5.step(0.02f)
+        }
+        assertEquals(sim1.elapsedSec * 5f, sim5.elapsedSec, 0.002f)
+
+        sim5.toggleSpeed1or2()
+        assertEquals(1, sim5.speedMultiplier)
+        sim5.toggleSpeed1or2()
+        assertEquals(2, sim5.speedMultiplier)
+
+        sim1.essence = 500
+        assertTrue(sim1.tryPlaceOrReclaimSentry(0, 0, SentryType.FROST_OBELISK, false))
+        assertTrue(sim1.sentryCooldownRemaining(SentryType.FROST_OBELISK) > 3.0f)
+        assertFalse(sim1.tryPlaceOrReclaimSentry(1, 0, SentryType.FROST_OBELISK, false))
+        repeat(95) { sim1.step(0.04f) }
+        assertEquals(0f, sim1.sentryCooldownRemaining(SentryType.FROST_OBELISK), 0.01f)
+        assertTrue(sim1.tryPlaceOrReclaimSentry(1, 0, SentryType.FROST_OBELISK, false))
+    }
+
+    @Test
+    fun pvzMinigameMechanicsVasebreakerConveyorBowlingAndPortalsWork() {
+        val minigames = com.example.data.MINIGAME_SECTORS
+        assertEquals(5, minigames.size)
+
+        // 1. Vasebreaker spawns 12 sealed urns and breaking them advances objective
+        val vaseSector = minigames.first { it.id == "mini_vasebreaker" }
+        val vaseSim = GameSimulation(vaseSector, testProfile(), layoutSeed = 41L)
+        assertEquals(12, vaseSim.interactiveObjects.count { it.kind == com.example.game.ArenaInteractiveKind.ASH_URN })
+        val urnsCopy = vaseSim.interactiveObjects.toList()
+        urnsCopy.forEach { urn ->
+            assertTrue(vaseSim.tryInteractAt(urn.x, urn.y))
+        }
+        assertTrue(vaseSim.stageObjectiveCompleted)
+        assertEquals(12, vaseSim.stageObjectiveProgress)
+
+        // 2. Conveyor Belt provides free cards and deploys without spending essence
+        val convSector = minigames.first { it.id == "mini_conveyor" }
+        val convSim = GameSimulation(convSector, testProfile(), layoutSeed = 42L)
+        assertTrue(convSim.usesConveyorBelt)
+        assertTrue(convSim.conveyorQueue.isNotEmpty())
+        val firstCard = convSim.conveyorQueue.first()
+        val essenceBefore = convSim.essence
+        assertTrue(convSim.tryUseConveyorEntry(firstCard.uid, lane = 2, col = 1))
+        assertEquals(essenceBefore, convSim.essence)
+
+        // 3. Rune Bowling launches rolling boulders that damage and ricochet off enemies
+        val bowlSector = minigames.first { it.id == "mini_bowling" }
+        val bowlSim = GameSimulation(bowlSector, testProfile(), layoutSeed = 43L)
+        assertEquals(com.example.data.StoryStageMechanic.RUNE_BOWLING, bowlSim.stageMechanic)
+        bowlSim.autoFireEnabled = false
+        bowlSim.enemies.add(
+            com.example.game.EnemyUnit(
+                id = 7711,
+                kind = EnemyKind.WRAITH,
+                lane = 2,
+                x = 0.55f,
+                y = bowlSim.laneCenterY(2),
+                hp = 260f,
+                maxHp = 260f
+            )
+        )
+        val boulderEntry = bowlSim.conveyorQueue.firstOrNull { !it.isExplosiveBoulder } ?: bowlSim.conveyorQueue.first()
+        assertTrue(bowlSim.tryUseConveyorEntry(boulderEntry.uid, lane = 2, col = 0))
+        assertTrue(bowlSim.rollingBoulders.isNotEmpty())
+        repeat(45) { bowlSim.step(0.03f) }
+        val hitTarget = bowlSim.enemies.firstOrNull { it.id == 7711 }
+        assertTrue(hitTarget == null || hitTarget.hp < 260f)
+
+        // 4. Portal Combat spawns paired portals and warps player projectiles across lanes
+        val portalSector = minigames.first { it.id == "mini_portals" }
+        val portalSim = GameSimulation(portalSector, testProfile(), layoutSeed = 44L)
+        val cyanPortals = portalSim.interactiveObjects.filter { it.kind == com.example.game.ArenaInteractiveKind.PORTAL_CYAN }
+        assertEquals(2, cyanPortals.size)
+        val entryPortal = cyanPortals[0]
+        val exitPortal = cyanPortals[1]
+        portalSim.projectiles.add(
+            com.example.game.Projectile(
+                id = 8822,
+                fromPlayer = true,
+                x = entryPortal.x,
+                y = entryPortal.y,
+                vx = 0.5f,
+                vy = 0f,
+                damage = 40f,
+                colorType = 1
+            )
+        )
+        portalSim.step(0.016f)
+        val warped = portalSim.projectiles.firstOrNull { it.id == 8822 }
+        assertNotNull(warped)
+        assertTrue(kotlin.math.abs((warped?.y ?: 0f) - exitPortal.y) < 0.05f)
+    }
+
+    @Test
+    fun soundEngineLifecycleLocksAudioWhenBackgrounded() {
+        com.example.audio.GameSoundEngine.onAppBackgrounded()
+        assertFalse(com.example.audio.GameSoundEngine.isForegroundAudioActive())
+        com.example.audio.GameSoundEngine.onAppForegrounded()
+        com.example.audio.GameSoundEngine.soundEnabled = true
+        assertTrue(com.example.audio.GameSoundEngine.isForegroundAudioActive())
     }
 }

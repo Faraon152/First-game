@@ -43,6 +43,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -64,6 +65,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.audio.GameSoundEngine
 import com.example.audio.SoundEvent
 import com.example.data.DEFAULT_WAVES_DECK_IDS
@@ -132,10 +136,11 @@ fun GameArenaScreen(
     var showExitConfirm by remember { mutableStateOf(false) }
     var selectedSentry by remember { mutableStateOf<SentryType?>(null) }
     var selectedItem by remember { mutableStateOf<TacticalItemType?>(null) }
+    var selectedConveyorUid by remember { mutableStateOf<Int?>(null) }
     var reclaimMode by remember { mutableStateOf(false) }
     var inspectedSentryId by remember { mutableStateOf<Int?>(null) }
     var autoFireState by remember { mutableStateOf(true) }
-    var doubleSpeedState by remember { mutableStateOf(false) }
+    var speedMultiplierState by remember { mutableIntStateOf(1) }
     var finishedSummaryState by remember(sim) { mutableStateOf<RunSummary?>(null) }
     var reportedFinish by remember(sim) { mutableStateOf(false) }
 
@@ -149,6 +154,25 @@ fun GameArenaScreen(
     var joystickKnob by remember { mutableStateOf<Offset?>(null) }
     val gestureTracker = remember { ArenaGestureTracker() }
     val renderCache = remember(sim) { ArenaRenderCache() }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                if (finishedSummaryState == null) {
+                    isPaused = true
+                }
+                GameSoundEngine.onAppBackgrounded()
+            } else if (event == Lifecycle.Event.ON_RESUME) {
+                GameSoundEngine.onAppForegrounded()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            GameSoundEngine.stopAllSounds()
+        }
+    }
 
     LaunchedEffect(storyDispatchVisible, sim) {
         if (storyDispatchVisible) {
@@ -195,9 +219,15 @@ fun GameArenaScreen(
                 lastNanos = frameTimeNanos
                 if (!isPaused && !showExitConfirm && finishedSummaryState == null) {
                     sim.step(rawDt)
-                    sim.drainSounds().forEach { sound -> GameSoundEngine.play(sound) }
-                    if (sim.finishedSummary != null) {
-                        finishedSummaryState = sim.finishedSummary
+                    val sounds = sim.drainSounds()
+                    val finished = sim.finishedSummary
+                    if (finished != null) {
+                        finishedSummaryState = finished
+                        GameSoundEngine.stopCombatAndPlayFinish(
+                            if (finished.victory) SoundEvent.VICTORY else SoundEvent.DEFEAT
+                        )
+                    } else {
+                        sounds.forEach { sound -> GameSoundEngine.play(sound) }
                     }
                     tickCounter++
                 }
@@ -224,6 +254,7 @@ fun GameArenaScreen(
     val handleSelectDeckCard: (DeckCard) -> Unit = { card ->
         inspectedSentryId = null
         reclaimMode = false
+        selectedConveyorUid = null
         GameSoundEngine.play(SoundEvent.UI_CLICK)
         when (card) {
             is DeckCard.SentryCard -> {
@@ -248,7 +279,16 @@ fun GameArenaScreen(
         }
     }
 
-    val placementActive = selectedSentry != null || selectedItem != null || reclaimMode
+    val handleSelectConveyorEntry: (ConveyorCardEntry) -> Unit = { entry ->
+        inspectedSentryId = null
+        reclaimMode = false
+        selectedSentry = null
+        selectedItem = null
+        GameSoundEngine.play(SoundEvent.UI_CLICK)
+        selectedConveyorUid = if (selectedConveyorUid == entry.uid) null else entry.uid
+    }
+
+    val placementActive = selectedSentry != null || selectedItem != null || selectedConveyorUid != null || reclaimMode
 
     BoxWithConstraints(
         modifier = Modifier
@@ -266,7 +306,7 @@ fun GameArenaScreen(
             Box(
                 modifier = modifier
                     .onGloballyPositioned { coords -> outerRootPos = coords.positionInRoot() }
-                    .pointerInput(selectedSentry, selectedItem, reclaimMode, isPaused, showExitConfirm) {
+                    .pointerInput(selectedSentry, selectedItem, selectedConveyorUid, reclaimMode, isPaused, showExitConfirm) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = true)
                             val relToCanvas = down.position - (canvasRootPos - outerRootPos)
@@ -277,13 +317,18 @@ fun GameArenaScreen(
                             val insideCanvas = normX in 0f..1f && normY in 0f..1f
                             val inLeftJoystickZone = normX < GATE_LINE_X
 
-                            if ((selectedSentry != null || selectedItem != null || reclaimMode) && !inLeftJoystickZone) {
+                            if ((selectedSentry != null || selectedItem != null || selectedConveyorUid != null || reclaimMode) && !inLeftJoystickZone) {
                                 inspectedSentryId = null
                                 if (insideCanvas) {
                                     val cell = sim.gridCellAt(normX, normY)
                                     if (cell != null) {
+                                        val convUid = selectedConveyorUid
                                         val actItem = selectedItem
-                                        if (actItem != null) {
+                                        if (convUid != null) {
+                                            if (sim.tryUseConveyorEntry(convUid, lane = cell.first, col = cell.second)) {
+                                                selectedConveyorUid = null
+                                            }
+                                        } else if (actItem != null) {
                                             if (sim.tryUseTacticalItem(actItem, lane = cell.first, col = cell.second)) {
                                                 selectedItem = null
                                             }
@@ -447,10 +492,11 @@ fun GameArenaScreen(
                     if (placementActive) {
                         val chosenSentry = selectedSentry
                         val chosenItem = selectedItem
+                        val chosenConveyor = selectedConveyorUid
                         Surface(
-                            color = ObsidianVoid.copy(alpha = 0.50f),
-                            shape = RoundedCornerShape(16.dp),
-                            border = BorderStroke(1.dp, (if (reclaimMode) CrimsonEmber else MoltenAmber).copy(alpha = 0.72f)),
+                            color = ObsidianVoid.copy(alpha = 0.72f),
+                            shape = HudPanelShape,
+                            border = BorderStroke(1.2.dp, (if (reclaimMode) CrimsonEmber else MoltenAmber).copy(alpha = 0.85f)),
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
                                 .padding(top = 8.dp, start = 12.dp, end = 12.dp)
@@ -463,6 +509,9 @@ fun GameArenaScreen(
                                     Text(
                                         text = when {
                                             reclaimMode -> "Нажмите на стража, чтобы разобрать"
+                                            chosenConveyor != null && sim.stageMechanic == StoryStageMechanic.RUNE_BOWLING ->
+                                                "Выберите линию слева для запуска катящегося щита!"
+                                            chosenConveyor != null -> "Выберите свободную клетку на поле (бесплатно)"
                                             chosenItem != null -> "Применить: ${chosenItem.titleRu} (${chosenItem.essenceCost} эсс.)"
                                             else -> "Поставить: ${chosenSentry?.titleRu} (${chosenSentry?.essenceCost} эсс.)"
                                         },
@@ -494,6 +543,7 @@ fun GameArenaScreen(
                                         .clickable {
                                             selectedSentry = null
                                             selectedItem = null
+                                            selectedConveyorUid = null
                                             reclaimMode = false
                                         }
                                 )
@@ -755,12 +805,17 @@ fun GameArenaScreen(
                     TopCombatHud(
                         tick = tickCounter,
                         sim = sim,
-                        doubleSpeed = doubleSpeedState,
+                        speedMultiplier = speedMultiplierState,
                         soundEnabled = soundEnabled,
                         isLandscape = true,
-                        onToggleSpeed = {
-                            doubleSpeedState = !doubleSpeedState
-                            sim.doubleSpeedEnabled = doubleSpeedState
+                        onToggleSpeed1or2 = {
+                            sim.toggleSpeed1or2()
+                            speedMultiplierState = sim.speedMultiplier
+                            GameSoundEngine.play(SoundEvent.UI_CLICK)
+                        },
+                        onSelectSpeed = { mult ->
+                            sim.selectSpeedMultiplier(mult)
+                            speedMultiplierState = sim.speedMultiplier
                             GameSoundEngine.play(SoundEvent.UI_CLICK)
                         },
                         onToggleSound = onToggleSound,
@@ -783,12 +838,15 @@ fun GameArenaScreen(
                     autoFire = autoFireState,
                     selectedSentry = selectedSentry,
                     selectedItem = selectedItem,
+                    selectedConveyorUid = selectedConveyorUid,
                     reclaimMode = reclaimMode,
                     onSelectCard = handleSelectDeckCard,
+                    onSelectConveyorEntry = handleSelectConveyorEntry,
                     onToggleReclaim = {
                         inspectedSentryId = null
                         selectedSentry = null
                         selectedItem = null
+                        selectedConveyorUid = null
                         reclaimMode = !reclaimMode
                         GameSoundEngine.play(SoundEvent.UI_CLICK)
                     },
@@ -807,12 +865,17 @@ fun GameArenaScreen(
                 TopCombatHud(
                     tick = tickCounter,
                     sim = sim,
-                    doubleSpeed = doubleSpeedState,
+                    speedMultiplier = speedMultiplierState,
                     soundEnabled = soundEnabled,
                     isLandscape = false,
-                    onToggleSpeed = {
-                        doubleSpeedState = !doubleSpeedState
-                        sim.doubleSpeedEnabled = doubleSpeedState
+                    onToggleSpeed1or2 = {
+                        sim.toggleSpeed1or2()
+                        speedMultiplierState = sim.speedMultiplier
+                        GameSoundEngine.play(SoundEvent.UI_CLICK)
+                    },
+                    onSelectSpeed = { mult ->
+                        sim.selectSpeedMultiplier(mult)
+                        speedMultiplierState = sim.speedMultiplier
                         GameSoundEngine.play(SoundEvent.UI_CLICK)
                     },
                     onToggleSound = onToggleSound,
@@ -835,12 +898,15 @@ fun GameArenaScreen(
                     autoFire = autoFireState,
                     selectedSentry = selectedSentry,
                     selectedItem = selectedItem,
+                    selectedConveyorUid = selectedConveyorUid,
                     reclaimMode = reclaimMode,
                     onSelectCard = handleSelectDeckCard,
+                    onSelectConveyorEntry = handleSelectConveyorEntry,
                     onToggleReclaim = {
                         inspectedSentryId = null
                         selectedSentry = null
                         selectedItem = null
+                        selectedConveyorUid = null
                         reclaimMode = !reclaimMode
                         GameSoundEngine.play(SoundEvent.UI_CLICK)
                     },
@@ -891,9 +957,12 @@ fun GameArenaScreen(
                                 Text("НАЗАД", color = ParchmentIvory)
                             }
                             Button(
-                                onClick = onAbandonRun,
+                                onClick = {
+                                    GameSoundEngine.stopAllSounds()
+                                    onAbandonRun()
+                                },
                                 colors = ButtonDefaults.buttonColors(containerColor = CrimsonEmber, contentColor = ParchmentIvory),
-                                shape = RoundedCornerShape(12.dp),
+                                shape = HudCrestShape,
                                 modifier = Modifier.weight(1f).height(46.dp).testTag("confirm_exit_menu_button")
                             ) {
                                 Text("В МЕНЮ", fontWeight = FontWeight.Bold)
@@ -907,12 +976,12 @@ fun GameArenaScreen(
         // PAUSE OVERLAY (Scrollable so Landscape never clips!)
         if (isPaused && summary == null && !showExitConfirm) {
             Box(
-                modifier = Modifier.fillMaxSize().background(ObsidianVoid.copy(alpha = 0.82f)),
+                modifier = Modifier.fillMaxSize().background(ObsidianVoid.copy(alpha = 0.84f)),
                 contentAlignment = Alignment.Center
             ) {
                 Surface(
                     color = CharcoalStone,
-                    shape = RoundedCornerShape(20.dp),
+                    shape = HudPanelShape,
                     border = BorderStroke(1.5.dp, BorderRune),
                     modifier = Modifier.padding(16.dp).widthIn(max = 380.dp).fillMaxWidth()
                 ) {
@@ -927,7 +996,7 @@ fun GameArenaScreen(
                         Button(
                             onClick = { isPaused = false },
                             colors = ButtonDefaults.buttonColors(containerColor = MoltenAmber, contentColor = ObsidianVoid),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = HudCrestShape,
                             modifier = Modifier.fillMaxWidth().height(48.dp).testTag("resume_battle_button")
                         ) {
                             Icon(Icons.Filled.PlayArrow, contentDescription = null)
@@ -936,10 +1005,13 @@ fun GameArenaScreen(
                         }
                         Spacer(Modifier.height(10.dp))
                         OutlinedButton(
-                            onClick = onAbandonRun,
+                            onClick = {
+                                GameSoundEngine.stopAllSounds()
+                                onAbandonRun()
+                            },
                             border = BorderStroke(1.dp, CrimsonEmber),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = CrimsonEmber),
-                            shape = RoundedCornerShape(12.dp),
+                            shape = HudCrestShape,
                             modifier = Modifier.fillMaxWidth().height(46.dp).testTag("abandon_battle_button")
                         ) {
                             Icon(Icons.Filled.Home, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -962,7 +1034,7 @@ fun GameArenaScreen(
             ) {
                 Surface(
                     color = CharcoalStone,
-                    shape = RoundedCornerShape(22.dp),
+                    shape = HudPanelShape,
                     border = BorderStroke(2.dp, if (summary.victory) MoltenAmber else CrimsonEmber),
                     modifier = Modifier
                         .padding(14.dp)
@@ -984,12 +1056,15 @@ fun GameArenaScreen(
                                 SummaryHeaderAndReward(summary = summary, sector = sector, simThemeTitle = sim.arenaTheme.titleRu)
                                 Spacer(Modifier.height(12.dp))
                                 Button(
-                                    onClick = onAbandonRun,
+                                    onClick = {
+                                        GameSoundEngine.stopAllSounds()
+                                        onAbandonRun()
+                                    },
                                     colors = ButtonDefaults.buttonColors(
                                         containerColor = if (summary.victory) MoltenAmber else ParchmentIvory,
                                         contentColor = ObsidianVoid
                                     ),
-                                    shape = RoundedCornerShape(12.dp),
+                                    shape = HudCrestShape,
                                     modifier = Modifier.fillMaxWidth().height(48.dp).testTag("finish_return_citadel_button")
                                 ) {
                                     Icon(Icons.Filled.Home, contentDescription = null)
@@ -1016,12 +1091,15 @@ fun GameArenaScreen(
                             SummaryStatsGrid(summary = summary, sector = sector)
                             Spacer(Modifier.height(16.dp))
                             Button(
-                                onClick = onAbandonRun,
+                                onClick = {
+                                    GameSoundEngine.stopAllSounds()
+                                    onAbandonRun()
+                                },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = if (summary.victory) MoltenAmber else ParchmentIvory,
                                     contentColor = ObsidianVoid
                                 ),
-                                shape = RoundedCornerShape(12.dp),
+                                shape = HudCrestShape,
                                 modifier = Modifier.fillMaxWidth().height(50.dp).testTag("finish_return_citadel_button")
                             ) {
                                 Icon(Icons.Filled.Home, contentDescription = null)

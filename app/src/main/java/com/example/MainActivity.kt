@@ -67,6 +67,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onPause() {
+        GameSoundEngine.onAppBackgrounded()
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        GameSoundEngine.onAppForegrounded()
+    }
+
     private fun applyImmersiveFullscreen() {
         WindowCompat.setDecorFitsSystemWindows(window, false)
         @Suppress("DEPRECATION")

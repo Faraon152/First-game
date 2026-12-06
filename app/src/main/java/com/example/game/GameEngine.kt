@@ -134,7 +134,10 @@ enum class ArenaInteractiveKind(val titleRu: String) {
     CHRONO_CRYSTAL("Хроно-Кристалл"),
     RIFT_BEACON("Маяк Разлома"),
     BLOOD_TOTEM("Кровавый Тотем"),
-    REALITY_PYLON("Якорь Реальности")
+    REALITY_PYLON("Якорь Реальности"),
+    ASH_URN("Тайная Урна"),
+    PORTAL_CYAN("Бирюзовый Портал"),
+    PORTAL_VIOLET("Астральный Портал")
 }
 
 data class ArenaInteractiveObject(
@@ -143,7 +146,27 @@ data class ArenaInteractiveObject(
     val x: Float,
     val y: Float,
     var pulsePhase: Float = 0f,
-    var life: Float = 36f
+    var life: Float = 36f,
+    val payloadIndex: Int = 0
+)
+
+data class ConveyorCardEntry(
+    val uid: Int,
+    val cardId: String,
+    val isExplosiveBoulder: Boolean = false
+)
+
+data class RollingBoulder(
+    val id: Int,
+    var lane: Int,
+    var x: Float,
+    var y: Float,
+    var vx: Float = 0.44f,
+    var vy: Float = 0f,
+    val explosive: Boolean = false,
+    val damage: Float = 115f,
+    var ricochetsLeft: Int = 5,
+    val hitIds: MutableSet<Int> = mutableSetOf()
 )
 
 data class EnemyUnit(
@@ -184,7 +207,8 @@ data class Projectile(
     val slowsSentry: Boolean = false,
     val colorType: Int = 0, // 0=amber, 1=frost, 2=ballista, 3=enemy crimson, 4=void, 5=ice enemy
     var life: Float = 2.6f,
-    val hitIds: MutableSet<Int> = mutableSetOf()
+    val hitIds: MutableSet<Int> = mutableSetOf(),
+    val warpedPortalIds: MutableSet<Int> = mutableSetOf()
 )
 
 data class MortarShell(
@@ -384,6 +408,7 @@ class GameSimulation(
     var attackCooldown = 0f
     var playerHitFlash = 0f
     var playerRespawnTimer = 0f
+    private var spawnInvulnTimer = 0f
     val wardenRespawnDuration: Float = (15f - vitRespawnRank * 1.5f).coerceAtLeast(9f)
     val isWardenDead: Boolean get() = playerRespawnTimer > 0f
 
@@ -439,8 +464,17 @@ class GameSimulation(
     // Visual juice & Controls
     var screenShake = 0f
     var autoFireEnabled = true
-    var doubleSpeedEnabled = false
+    var speedMultiplier: Int = 1
+        set(value) {
+            field = value.coerceIn(1, 5)
+        }
+    var doubleSpeedEnabled: Boolean
+        get() = speedMultiplier >= 2
+        set(value) {
+            speedMultiplier = if (value) 2 else 1
+        }
     val maxSentryLevel = 3
+    val sentryCooldowns = mutableMapOf<SentryType, Float>()
 
     // Input vector
     var moveInputX = 0f
@@ -461,28 +495,61 @@ class GameSimulation(
     val dashGhosts = mutableListOf<DashGhost>()
     val sparks = mutableListOf<ParticleSpark>()
     val callouts = mutableListOf<FloatingCallout>()
+    val conveyorQueue = mutableListOf<ConveyorCardEntry>()
+    val rollingBoulders = mutableListOf<RollingBoulder>()
 
     // Selective Story Stage Mechanics & Interactive Objectives
     val stageMechanic: StoryStageMechanic = sector.stageMechanic
+    val usesConveyorBelt: Boolean
+        get() = stageMechanic == StoryStageMechanic.CONVEYOR_BELT ||
+            stageMechanic == StoryStageMechanic.RUNE_BOWLING
+    val fogEnabled: Boolean
+        get() = stageMechanic == StoryStageMechanic.ECLIPSE_FOG
     val interactiveObjects = mutableListOf<ArenaInteractiveObject>()
     var stageObjectiveProgress = 0
     val stageObjectiveTarget: Int = when (stageMechanic) {
         StoryStageMechanic.BUILD_HARVESTERS -> 2
+        StoryStageMechanic.VASEBREAKER_PUZZLE -> 12
         StoryStageMechanic.CHRONO_CRYSTALS_AND_KILLS -> 8
+        StoryStageMechanic.CONVEYOR_BELT -> sector.wavesCount
         StoryStageMechanic.SEAL_BEACONS -> 3
+        StoryStageMechanic.RUNE_BOWLING -> sector.wavesCount
         StoryStageMechanic.DESTROY_BLOOD_TOTEMS -> 2
+        StoryStageMechanic.ECLIPSE_FOG -> sector.wavesCount
         StoryStageMechanic.ASH_STORM_SURVIVE_GATE -> 1
+        StoryStageMechanic.PORTAL_COMBAT -> sector.wavesCount
         StoryStageMechanic.ACTIVATE_REALITY_PYLONS -> 3
         StoryStageMechanic.NONE -> 0
     }
     var stageObjectiveCompleted = false
     private var mechanicSpawnTimer = 2.5f
     private var ashStormEmberTimer = 4.2f
+    private var conveyorDeliveryTimer = 1.6f
     private var builtHarvestersCount = 0
     private var totalInteractiveSpawned = 0
 
     var finishedSummary: RunSummary? = null
         private set
+
+    fun toggleSpeed1or2() {
+        speedMultiplier = if (speedMultiplier == 1) 2 else 1
+    }
+
+    fun selectSpeedMultiplier(mult: Int) {
+        speedMultiplier = mult.coerceIn(1, 5)
+    }
+
+    fun sentryCooldownRemaining(type: SentryType): Float = sentryCooldowns[type] ?: 0f
+
+    fun isPointVisibleInFog(x: Float, y: Float): Boolean {
+        if (!fogEnabled) return true
+        if (x <= GRID_LEFT + 0.14f) return true
+        if (!isWardenDead && hypot(playerX - x, playerY - y) <= 0.25f) return true
+        return sentries.any { s ->
+            val revealRadius = if (s.type == SentryType.SUN_ALTAR) 0.27f else 0.15f
+            hypot(s.x - x, s.y - y) <= revealRadius
+        }
+    }
 
     init {
         startWave(1)
@@ -491,6 +558,38 @@ class GameSimulation(
 
     private fun initStageMechanic() {
         when (stageMechanic) {
+            StoryStageMechanic.VASEBREAKER_PUZZLE -> {
+                val cells = mutableListOf<Pair<Int, Int>>()
+                for (lane in 0 until ARENA_LANES) {
+                    for (col in 1 until ARENA_COLS) {
+                        cells.add(lane to col)
+                    }
+                }
+                cells.shuffle(layoutRng)
+                val payloads = (0 until 12).shuffled(layoutRng)
+                cells.take(12).forEachIndexed { idx, (lane, col) ->
+                    spawnInteractive(
+                        kind = ArenaInteractiveKind.ASH_URN,
+                        preferredLane = lane,
+                        preferredCol = col,
+                        payloadIndex = payloads[idx]
+                    )
+                }
+            }
+            StoryStageMechanic.CONVEYOR_BELT -> {
+                pushRandomConveyorCard()
+                pushRandomConveyorCard()
+            }
+            StoryStageMechanic.RUNE_BOWLING -> {
+                pushRandomBoulderCard()
+                pushRandomBoulderCard()
+            }
+            StoryStageMechanic.PORTAL_COMBAT -> {
+                spawnInteractive(ArenaInteractiveKind.PORTAL_CYAN, preferredLane = 0, preferredCol = 3)
+                spawnInteractive(ArenaInteractiveKind.PORTAL_CYAN, preferredLane = 3, preferredCol = 2)
+                spawnInteractive(ArenaInteractiveKind.PORTAL_VIOLET, preferredLane = 1, preferredCol = 4)
+                spawnInteractive(ArenaInteractiveKind.PORTAL_VIOLET, preferredLane = 4, preferredCol = 1)
+            }
             StoryStageMechanic.CHRONO_CRYSTALS_AND_KILLS -> {
                 spawnInteractive(ArenaInteractiveKind.CHRONO_CRYSTAL)
             }
@@ -508,14 +607,121 @@ class GameSimulation(
             StoryStageMechanic.ACTIVATE_REALITY_PYLONS -> {
                 spawnInteractive(ArenaInteractiveKind.REALITY_PYLON, preferredCol = 2, preferredLane = 2)
             }
-            StoryStageMechanic.NONE, StoryStageMechanic.BUILD_HARVESTERS -> Unit
+            StoryStageMechanic.NONE, StoryStageMechanic.BUILD_HARVESTERS, StoryStageMechanic.ECLIPSE_FOG -> Unit
         }
+    }
+
+    private fun pushRandomConveyorCard() {
+        if (conveyorQueue.size >= 6) return
+        val sentryPool = listOf(
+            SentryType.FROST_OBELISK,
+            SentryType.EMBER_BALLISTA,
+            SentryType.BASTION_WALL,
+            SentryType.LIGHTNING_SPIRE,
+            SentryType.VOID_MONOLITH,
+            SentryType.ASH_MORTAR,
+            SentryType.SUN_ALTAR
+        )
+        val roll = layoutRng.nextFloat()
+        val cardId = when {
+            roll < 0.78f -> "S:${sentryPool[layoutRng.nextInt(sentryPool.size)].name}"
+            roll < 0.90f -> "I:${TacticalItemType.ASH_MINE.name}"
+            else -> "I:${TacticalItemType.METEOR_SCROLL.name}"
+        }
+        conveyorQueue.add(ConveyorCardEntry(uid = nextEntityId++, cardId = cardId, isExplosiveBoulder = false))
+    }
+
+    private fun pushRandomBoulderCard() {
+        if (conveyorQueue.size >= 6) return
+        val explosive = layoutRng.nextFloat() < 0.28f
+        conveyorQueue.add(
+            ConveyorCardEntry(
+                uid = nextEntityId++,
+                cardId = "S:${SentryType.BASTION_WALL.name}",
+                isExplosiveBoulder = explosive
+            )
+        )
+    }
+
+    fun tryUseConveyorEntry(uid: Int, lane: Int, col: Int): Boolean {
+        val idx = conveyorQueue.indexOfFirst { it.uid == uid }
+        if (idx < 0) return false
+        val entry = conveyorQueue[idx]
+
+        if (stageMechanic == StoryStageMechanic.RUNE_BOWLING) {
+            val launchCol = col.coerceIn(0, 1)
+            val bx = colCenterX(launchCol)
+            val by = laneCenterY(lane)
+            rollingBoulders.add(
+                RollingBoulder(
+                    id = nextEntityId++,
+                    lane = lane,
+                    x = bx,
+                    y = by,
+                    vx = if (entry.isExplosiveBoulder) 0.42f else 0.48f,
+                    vy = 0f,
+                    explosive = entry.isExplosiveBoulder,
+                    damage = if (entry.isExplosiveBoulder) 250f else 125f
+                )
+            )
+            conveyorQueue.removeAt(idx)
+            addShockwave(bx, by, 0.08f, colorType = if (entry.isExplosiveBoulder) 2 else 0)
+            emitSound(SoundEvent.PLACE_SENTRY)
+            return true
+        }
+
+        if (entry.cardId.startsWith("S:")) {
+            val type = SentryType.entries.firstOrNull { it.name == entry.cardId.removePrefix("S:") } ?: return false
+            if (sentryAt(lane, col) != null) {
+                addCallout("Клетка занята", colCenterX(col), laneCenterY(lane), colorType = 2)
+                return false
+            }
+            val sx = colCenterX(col)
+            val sy = laneCenterY(lane)
+            val hpBonus = 1f + (wardTier - 1) * 0.12f + wardBlueprintRank * 0.12f
+            sentries.add(
+                PlacedSentry(
+                    id = nextEntityId++,
+                    type = type,
+                    lane = lane,
+                    col = col,
+                    x = sx,
+                    y = sy,
+                    hp = type.maxHp * hpBonus,
+                    maxHp = type.maxHp * hpBonus
+                )
+            )
+            sentriesBuilt += 1
+            conveyorQueue.removeAt(idx)
+            addShockwave(sx, sy, 0.085f, colorType = 0)
+            addCallout(type.shortTitleRu, sx, sy - 0.035f, colorType = 0)
+            emitSound(SoundEvent.PLACE_SENTRY)
+            return true
+        } else if (entry.cardId.startsWith("I:")) {
+            val itemType = TacticalItemType.entries.firstOrNull { it.name == entry.cardId.removePrefix("I:") } ?: return false
+            val savedEssence = essence
+            val savedCd = itemCooldowns[itemType] ?: 0f
+            itemCooldowns.remove(itemType)
+            essence = savedEssence + itemType.essenceCost
+            val ok = tryUseTacticalItem(itemType, lane, col)
+            if (ok) {
+                essence = savedEssence
+                itemCooldowns.remove(itemType)
+                conveyorQueue.removeAt(idx)
+            } else {
+                essence = savedEssence
+                if (savedCd > 0f) itemCooldowns[itemType] = savedCd
+            }
+            return ok
+        }
+        return false
     }
 
     private fun spawnInteractive(
         kind: ArenaInteractiveKind,
         preferredLane: Int? = null,
-        preferredCol: Int? = null
+        preferredCol: Int? = null,
+        payloadIndex: Int = 0
     ) {
         val lane = preferredLane ?: layoutRng.nextInt(ARENA_LANES)
         val col = preferredCol ?: (1 + layoutRng.nextInt((ARENA_COLS - 1).coerceAtLeast(1)))
@@ -528,7 +734,8 @@ class GameSimulation(
                 kind = kind,
                 x = ix,
                 y = iy,
-                life = if (kind == ArenaInteractiveKind.CHRONO_CRYSTAL) 24f else 999f
+                life = if (kind == ArenaInteractiveKind.CHRONO_CRYSTAL) 24f else 999f,
+                payloadIndex = payloadIndex
             )
         )
         addShockwave(ix, iy, 0.09f, colorType = if (kind == ArenaInteractiveKind.BLOOD_TOTEM) 2 else 1)
@@ -537,13 +744,18 @@ class GameSimulation(
     fun stageObjectiveStatusRu(): String? = when (stageMechanic) {
         StoryStageMechanic.NONE -> null
         StoryStageMechanic.BUILD_HARVESTERS -> "Жнецы: $stageObjectiveProgress/$stageObjectiveTarget"
+        StoryStageMechanic.VASEBREAKER_PUZZLE -> "Урны: $stageObjectiveProgress/$stageObjectiveTarget"
         StoryStageMechanic.CHRONO_CRYSTALS_AND_KILLS -> "Хроно-убийства: $stageObjectiveProgress/$stageObjectiveTarget"
+        StoryStageMechanic.CONVEYOR_BELT -> "Конвейер • Волна $currentWave/${sector.wavesCount}"
         StoryStageMechanic.SEAL_BEACONS -> "Маяки: $stageObjectiveProgress/$stageObjectiveTarget"
+        StoryStageMechanic.RUNE_BOWLING -> "Таран • Волна $currentWave/${sector.wavesCount}"
         StoryStageMechanic.DESTROY_BLOOD_TOTEMS -> "Тотемы: $stageObjectiveProgress/$stageObjectiveTarget"
+        StoryStageMechanic.ECLIPSE_FOG -> "Мгла • Волна $currentWave/${sector.wavesCount}"
         StoryStageMechanic.ASH_STORM_SURVIVE_GATE -> {
             val pct = ((gateHp / gateMaxHp) * 100f).toInt().coerceIn(0, 100)
             "Врата: $pct% (цель ≥60%)"
         }
+        StoryStageMechanic.PORTAL_COMBAT -> "Порталы • Волна $currentWave/${sector.wavesCount}"
         StoryStageMechanic.ACTIVATE_REALITY_PYLONS -> "Якоря: $stageObjectiveProgress/$stageObjectiveTarget"
     }
 
@@ -555,7 +767,11 @@ class GameSimulation(
     }
 
     fun tryInteractAt(normX: Float, normY: Float): Boolean {
-        val obj = interactiveObjects.firstOrNull { hypot(it.x - normX, it.y - normY) <= 0.075f } ?: return false
+        val obj = interactiveObjects.firstOrNull {
+            it.kind != ArenaInteractiveKind.PORTAL_CYAN &&
+                it.kind != ArenaInteractiveKind.PORTAL_VIOLET &&
+                hypot(it.x - normX, it.y - normY) <= 0.075f
+        } ?: return false
         activateInteractiveObject(obj)
         interactiveObjects.remove(obj)
         return true
@@ -563,6 +779,84 @@ class GameSimulation(
 
     private fun activateInteractiveObject(obj: ArenaInteractiveObject) {
         when (obj.kind) {
+            ArenaInteractiveKind.ASH_URN -> {
+                stageObjectiveProgress = (stageObjectiveProgress + 1).coerceAtMost(stageObjectiveTarget)
+                val cell = gridCellAt(obj.x, obj.y) ?: (2 to 2)
+                val (lane, col) = cell
+                when (obj.payloadIndex) {
+                    0, 1, 2, 3, 4 -> {
+                        val types = listOf(
+                            SentryType.FROST_OBELISK,
+                            SentryType.HARVESTER,
+                            SentryType.EMBER_BALLISTA,
+                            SentryType.BASTION_WALL,
+                            SentryType.LIGHTNING_SPIRE
+                        )
+                        val type = types[obj.payloadIndex]
+                        if (sentryAt(lane, col) == null) {
+                            val hpBonus = 1f + (wardTier - 1) * 0.12f + wardBlueprintRank * 0.12f
+                            sentries.add(
+                                PlacedSentry(
+                                    id = nextEntityId++,
+                                    type = type,
+                                    lane = lane,
+                                    col = col,
+                                    x = obj.x,
+                                    y = obj.y,
+                                    hp = type.maxHp * hpBonus,
+                                    maxHp = type.maxHp * hpBonus
+                                )
+                            )
+                            sentriesBuilt += 1
+                            addCallout("${type.shortTitleRu}!", obj.x, obj.y - 0.03f, colorType = 3)
+                        } else {
+                            essence += 30
+                            addCallout("+30 ЭСС.", obj.x, obj.y - 0.03f, colorType = 0)
+                        }
+                        addShockwave(obj.x, obj.y, 0.14f, colorType = 4)
+                        emitSound(SoundEvent.PLACE_SENTRY)
+                    }
+                    5, 6, 7 -> {
+                        val bonus = 35
+                        essence += bonus
+                        chronoEnergy = (chronoEnergy + 20f).coerceAtMost(chronoMaxEnergy)
+                        addShockwave(obj.x, obj.y, 0.14f, colorType = 1)
+                        addCallout("+$bonus ЭСС.!", obj.x, obj.y - 0.03f, colorType = 1)
+                        emitSound(SoundEvent.ORB)
+                    }
+                    else -> {
+                        val kind = when (obj.payloadIndex) {
+                            8 -> EnemyKind.WRAITH
+                            9 -> EnemyKind.BRUTE
+                            10 -> EnemyKind.SCARAB
+                            else -> EnemyKind.STALKER
+                        }
+                        val hpScale = sector.difficultyMultiplier * (1f + (currentWave - 1) * 0.14f)
+                        val hp = kind.baseHp * hpScale
+                        enemies.add(
+                            EnemyUnit(
+                                id = nextEntityId++,
+                                kind = kind,
+                                variant = if (obj.payloadIndex == 11) EnemyVariant.SWIFT else EnemyVariant.NORMAL,
+                                lane = lane,
+                                x = obj.x,
+                                y = obj.y,
+                                hp = hp,
+                                maxHp = hp,
+                                enrageApplied = isWardenDead
+                            )
+                        )
+                        addShockwave(obj.x, obj.y, 0.14f, colorType = 2)
+                        addCallout("ЗАСАДА!", obj.x, obj.y - 0.03f, colorType = 2)
+                        emitSound(SoundEvent.EXPLOSION)
+                    }
+                }
+                if (stageObjectiveProgress >= stageObjectiveTarget) {
+                    essence += 55
+                    completeStageObjective("ВСЕ УРНЫ ОТКРЫТЫ! +55 ЭСС.")
+                }
+            }
+            ArenaInteractiveKind.PORTAL_CYAN, ArenaInteractiveKind.PORTAL_VIOLET -> Unit
             ArenaInteractiveKind.CHRONO_CRYSTAL -> {
                 chronoEnergy = (chronoEnergy + 30f).coerceAtMost(chronoMaxEnergy)
                 addShockwave(obj.x, obj.y, 0.24f, colorType = 1)
@@ -1078,11 +1372,17 @@ class GameSimulation(
             addCallout("Клетка занята", colCenterX(col), laneCenterY(lane), colorType = 2)
             return false
         }
+        val cdLeft = sentryCooldownRemaining(type)
+        if (cdLeft > 0.05f && !usesConveyorBelt) {
+            addCallout("Откат ${"%.1f".format(cdLeft)}с", colCenterX(col), laneCenterY(lane), colorType = 2)
+            return false
+        }
         if (essence < type.essenceCost) {
             addCallout("Мало эссенции!", colCenterX(col), laneCenterY(lane), colorType = 2)
             return false
         }
         essence -= type.essenceCost
+        sentryCooldowns[type] = type.placementCooldownSec
         val sx = colCenterX(col)
         val sy = laneCenterY(lane)
         val hpBonus = 1f + (wardTier - 1) * 0.12f + wardBlueprintRank * 0.12f
@@ -1116,7 +1416,7 @@ class GameSimulation(
 
     fun step(rawDt: Float) {
         if (finishedSummary != null) return
-        val subSteps = if (doubleSpeedEnabled) 2 else 1
+        val subSteps = speedMultiplier.coerceIn(1, 5)
         val dt = rawDt.coerceIn(0.001f, 0.04f)
         repeat(subSteps) {
             if (finishedSummary == null) {
@@ -1137,6 +1437,10 @@ class GameSimulation(
         itemCooldowns.keys.toList().forEach { k ->
             val rem = (itemCooldowns[k] ?: 0f) - dt
             if (rem <= 0f) itemCooldowns.remove(k) else itemCooldowns[k] = rem
+        }
+        sentryCooldowns.keys.toList().forEach { sType ->
+            val rem = (sentryCooldowns[sType] ?: 0f) - dt
+            if (rem <= 0f) sentryCooldowns.remove(sType) else sentryCooldowns[sType] = rem
         }
 
         // Story Stage 1 (PvZ Day 1 style before Harvester is unlocked): periodic sky essence orb drop
@@ -1197,6 +1501,7 @@ class GameSimulation(
 
         dashCooldown = (dashCooldown - dt).coerceAtLeast(0f)
         attackCooldown = (attackCooldown - playerDt).coerceAtLeast(0f)
+        if (spawnInvulnTimer > 0f) spawnInvulnTimer = (spawnInvulnTimer - dt).coerceAtLeast(0f)
 
         if (isWardenDead) {
             playerRespawnTimer = (playerRespawnTimer - dt).coerceAtLeast(0f)
@@ -1559,6 +1864,27 @@ class GameSimulation(
             if (p.life <= 0f || p.x < -0.05f || p.x > 1.05f || p.y < -0.05f || p.y > 1.05f) {
                 projIter.remove()
                 continue
+            }
+
+            if (p.fromPlayer && stageMechanic == StoryStageMechanic.PORTAL_COMBAT) {
+                val entryPortal = interactiveObjects.firstOrNull { obj ->
+                    (obj.kind == ArenaInteractiveKind.PORTAL_CYAN || obj.kind == ArenaInteractiveKind.PORTAL_VIOLET) &&
+                        obj.id !in p.warpedPortalIds &&
+                        hypot(obj.x - p.x, obj.y - p.y) <= 0.042f
+                }
+                if (entryPortal != null) {
+                    val exitPortal = interactiveObjects.firstOrNull {
+                        it.kind == entryPortal.kind && it.id != entryPortal.id
+                    }
+                    if (exitPortal != null) {
+                        p.warpedPortalIds.add(entryPortal.id)
+                        p.warpedPortalIds.add(exitPortal.id)
+                        p.x = exitPortal.x + 0.025f
+                        p.y = exitPortal.y
+                        addShockwave(entryPortal.x, entryPortal.y, 0.055f, colorType = 1)
+                        addShockwave(exitPortal.x, exitPortal.y, 0.065f, colorType = 3)
+                    }
+                }
             }
 
             if (p.fromPlayer) {
@@ -2138,8 +2464,24 @@ class GameSimulation(
         currentWave = wave
         waveBannerTimer = 2.3f
         val midLateBump = (wave - 3).coerceAtLeast(0) * 2
-        waveEnemiesRemainingToSpawn = 8 + wave * 5 + (wave * wave) / 4 + midLateBump + (sector.difficultyMultiplier * 2.2f).toInt()
+        waveEnemiesRemainingToSpawn = when (stageMechanic) {
+            StoryStageMechanic.VASEBREAKER_PUZZLE -> if (wave < sector.wavesCount) 3 + wave else 4
+            StoryStageMechanic.RUNE_BOWLING -> 10 + wave * 6 + (wave * wave) / 3
+            else -> 8 + wave * 5 + (wave * wave) / 4 + midLateBump + (sector.difficultyMultiplier * 2.2f).toInt()
+        }
         spawnTimer = 0.85f
+        when (stageMechanic) {
+            StoryStageMechanic.CONVEYOR_BELT,
+            StoryStageMechanic.RUNE_BOWLING,
+            StoryStageMechanic.ECLIPSE_FOG,
+            StoryStageMechanic.PORTAL_COMBAT -> {
+                stageObjectiveProgress = wave.coerceAtMost(stageObjectiveTarget)
+                if (wave >= sector.wavesCount) {
+                    stageObjectiveCompleted = true
+                }
+            }
+            else -> Unit
+        }
         if (wave > 1) emitSound(SoundEvent.WAVE_START)
     }
 
@@ -2166,10 +2508,10 @@ class GameSimulation(
             else -> EnemyKind.WRAITH
         }
 
-        val variant = if (isFinalBossSpawn || currentWave < 2) {
+        val variant = if (isFinalBossSpawn) {
             EnemyVariant.NORMAL
         } else {
-            val varChance = (0.14f + (currentWave - 2) * 0.045f).coerceAtMost(0.44f)
+            val varChance = (0.18f + (currentWave - 1) * 0.045f).coerceAtMost(0.48f)
             if (Random.nextFloat() < varChance) {
                 val pool = EnemyVariant.entries.filter { it != EnemyVariant.NORMAL }
                 pool[Random.nextInt(pool.size)]
@@ -2459,7 +2801,7 @@ class GameSimulation(
     }
 
     private fun damagePlayer(amount: Float) {
-        if (isWardenDead) return
+        if (isWardenDead || spawnInvulnTimer > 0f) return
         val armorMult = (1f - vitArmorRank * 0.06f).coerceAtLeast(0.55f)
         val reduced = (amount * armorMult).coerceAtLeast(1f)
         playerHp = (playerHp - reduced).coerceAtLeast(0f)
@@ -2492,6 +2834,7 @@ class GameSimulation(
 
     private fun respawnWarden() {
         playerRespawnTimer = 0f
+        spawnInvulnTimer = 2.0f
         playerX = 0.28f
         playerY = 0.50f
         playerHp = playerMaxHp
@@ -2532,7 +2875,10 @@ class GameSimulation(
             val obj = iter.next()
             obj.life -= dt
             obj.pulsePhase = (obj.pulsePhase + dt * 3.6f) % (2f * PI.toFloat())
-            if (!isWardenDead && hypot(playerX - obj.x, playerY - obj.y) <= 0.085f) {
+            val autoCollectable = obj.kind != ArenaInteractiveKind.ASH_URN &&
+                obj.kind != ArenaInteractiveKind.PORTAL_CYAN &&
+                obj.kind != ArenaInteractiveKind.PORTAL_VIOLET
+            if (autoCollectable && !isWardenDead && hypot(playerX - obj.x, playerY - obj.y) <= 0.085f) {
                 activateInteractiveObject(obj)
                 iter.remove()
                 continue
@@ -2542,7 +2888,70 @@ class GameSimulation(
             }
         }
 
+        // Update Rolling Boulders (Rune Bowling mini-game)
+        if (rollingBoulders.isNotEmpty()) {
+            val bIter = rollingBoulders.iterator()
+            while (bIter.hasNext()) {
+                val b = bIter.next()
+                b.x += b.vx * dt
+                b.y += b.vy * dt
+                if (b.y < GRID_TOP + 0.04f) {
+                    b.y = GRID_TOP + 0.04f
+                    b.vy = kotlin.math.abs(b.vy)
+                } else if (b.y > GRID_BOTTOM - 0.04f) {
+                    b.y = GRID_BOTTOM - 0.04f
+                    b.vy = -kotlin.math.abs(b.vy)
+                }
+                if (b.x > 0.98f || b.ricochetsLeft <= 0) {
+                    bIter.remove()
+                    continue
+                }
+                val hitEnemy = enemies.firstOrNull { e ->
+                    e.id !in b.hitIds && hypot(e.x - b.x, e.y - b.y) <= e.kind.radiusNorm + 0.032f
+                }
+                if (hitEnemy != null) {
+                    if (b.explosive) {
+                        addShockwave(b.x, b.y, 0.18f, colorType = 2)
+                        spawnSparks(b.x, b.y, colorType = 2, count = 14)
+                        emitSound(SoundEvent.EXPLOSION)
+                        screenShake = max(screenShake, 0.014f)
+                        for (e in enemies.toList()) {
+                            if (hypot(e.x - b.x, e.y - b.y) <= 0.18f) {
+                                damageEnemy(e, b.damage, knockback = 0.012f, isCrit = true, bypassShield = true)
+                            }
+                        }
+                        bIter.remove()
+                        continue
+                    } else {
+                        b.hitIds.add(hitEnemy.id)
+                        b.ricochetsLeft -= 1
+                        damageEnemy(hitEnemy, b.damage, knockback = 0.010f, isCrit = true, bypassShield = false)
+                        addShockwave(b.x, b.y, 0.08f, colorType = 0)
+                        emitSound(SoundEvent.HIT)
+                        b.vy = when {
+                            kotlin.math.abs(b.vy) < 0.02f -> if (b.y > 0.5f) -0.26f else 0.26f
+                            else -> -b.vy
+                        }
+                    }
+                }
+            }
+        }
+
         when (stageMechanic) {
+            StoryStageMechanic.CONVEYOR_BELT -> {
+                conveyorDeliveryTimer -= dt
+                if (conveyorDeliveryTimer <= 0f) {
+                    conveyorDeliveryTimer = 3.2f
+                    pushRandomConveyorCard()
+                }
+            }
+            StoryStageMechanic.RUNE_BOWLING -> {
+                conveyorDeliveryTimer -= dt
+                if (conveyorDeliveryTimer <= 0f) {
+                    conveyorDeliveryTimer = 2.3f
+                    pushRandomBoulderCard()
+                }
+            }
             StoryStageMechanic.CHRONO_CRYSTALS_AND_KILLS -> {
                 mechanicSpawnTimer -= dt
                 if (mechanicSpawnTimer <= 0f) {

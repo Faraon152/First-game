@@ -226,7 +226,7 @@ internal fun DeckTabContent(
                             text = if (isStory) {
                                 "Сюжет: открыто ${unlockedIds.size}/${ALL_DECK_CARDS.size} карт • удерживайте карту для описания"
                             } else {
-                                "Волны: весь арсенал открыт (${ALL_DECK_CARDS.size}/${ALL_DECK_CARDS.size}) • выберите до $MAX_DECK_SIZE карт"
+                                "${storyDeckState.mode.titleRu}: весь арсенал открыт (${ALL_DECK_CARDS.size}/${ALL_DECK_CARDS.size}) • выберите до $MAX_DECK_SIZE карт"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MistGray

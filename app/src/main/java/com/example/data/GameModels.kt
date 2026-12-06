@@ -8,7 +8,8 @@ import com.google.firebase.firestore.ServerTimestamp
 
 enum class GameMode(val titleRu: String, val subtitleRu: String) {
     STORY("Сюжет", "Поэтапная кампания с открытием башен и предметов"),
-    WAVES("Волны", "Весь арсенал открыт сразу • выбор сложности")
+    WAVES("Волны", "Весь арсенал открыт сразу • выбор сложности"),
+    MINIGAMES("Мини-игры", "Пазлы и особые режимы с конвейером и урнами")
 }
 
 enum class CombatAspect(
@@ -108,63 +109,72 @@ enum class SentryType(
     val shortTitleRu: String,
     val essenceCost: Int,
     val roleRu: String,
-    val maxHp: Float
+    val maxHp: Float,
+    val placementCooldownSec: Float
 ) {
     FROST_OBELISK(
         titleRu = "Обелиск Хлада",
         shortTitleRu = "Хлад",
         essenceCost = 70,
         roleRu = "Стреляет по линии ледяными зарядами и замедляет врагов",
-        maxHp = 155f
+        maxHp = 155f,
+        placementCooldownSec = 3.5f
     ),
     HARVESTER(
         titleRu = "Жнец Эссенции",
         shortTitleRu = "Жнец",
         essenceCost = 50,
         roleRu = "Создаёт сферы эссенции каждые 5.6с для постройки и улучшения башен",
-        maxHp = 115f
+        maxHp = 115f,
+        placementCooldownSec = 3.5f
     ),
     BASTION_WALL(
         titleRu = "Бастионный Щит",
         shortTitleRu = "Щит",
         essenceCost = 60,
         roleRu = "Сверхпрочный заслон (460 HP), сдерживает орду и возвращает урон вблизи",
-        maxHp = 460f
+        maxHp = 460f,
+        placementCooldownSec = 5.0f
     ),
     EMBER_BALLISTA(
         titleRu = "Пепельная Баллиста",
         shortTitleRu = "Баллиста",
         essenceCost = 100,
         roleRu = "Пробивает всю линию насквозь мощными огненными болтами",
-        maxHp = 140f
+        maxHp = 140f,
+        placementCooldownSec = 4.5f
     ),
     LIGHTNING_SPIRE(
         titleRu = "Грозовой Шпиль",
         shortTitleRu = "Молния",
         essenceCost = 110,
         roleRu = "Бьёт цепной молнией сразу по 3 врагам на соседних линиях",
-        maxHp = 150f
+        maxHp = 150f,
+        placementCooldownSec = 5.0f
     ),
     VOID_MONOLITH(
         titleRu = "Монолит Бездны",
         shortTitleRu = "Монолит",
         essenceCost = 130,
         roleRu = "Бьёт импульсной волной по области вокруг себя, сбивая броню",
-        maxHp = 215f
+        maxHp = 215f,
+        placementCooldownSec = 5.5f
     ),
     SUN_ALTAR(
         titleRu = "Алтарь Ярости",
         shortTitleRu = "Алтарь",
         essenceCost = 120,
         roleRu = "Ускоряет атаку (+30%) и постепенно чинит соседних стражей",
-        maxHp = 180f
+        maxHp = 180f,
+        placementCooldownSec = 5.5f
     ),
     ASH_MORTAR(
         titleRu = "Пепельная Мортира",
         shortTitleRu = "Мортира",
         essenceCost = 150,
         roleRu = "Накрывает скопления врагов разрывными снарядами на любой линии",
-        maxHp = 165f
+        maxHp = 165f,
+        placementCooldownSec = 6.0f
     )
 }
 
@@ -227,10 +237,15 @@ enum class StoryStageMechanic(
 ) {
     NONE("Классическая оборона", ""),
     BUILD_HARVESTERS("Задача: 2 Жнеца", "Постройте 2 Жнецов Эссенции (+60 эсс. и +30 Вратам)"),
+    VASEBREAKER_PUZZLE("Тайные Урны (Пазл)", "Разбивайте запечатанные урны тапом: внутри стражи, эссенция или засада!"),
     CHRONO_CRYSTALS_AND_KILLS("Хроно-Кристаллы", "Собирайте ледяные кристаллы и убейте 8 врагов в Хроно-сдвиге"),
+    CONVEYOR_BELT("Рунический Конвейер", "Башни и заклинания приходят на конвейер бесплатно — успевайте ставить!"),
     SEAL_BEACONS("Маяки Разлома", "Запечатайте 3 Маяка Разлома на арене для удара Новы и +55 эсс."),
+    RUNE_BOWLING("Таран Бастиона", "Запускайте катящиеся щиты по линиям — они рикошетят и сносят орду!"),
     DESTROY_BLOOD_TOTEMS("Тотемы Ярости", "Сломайте 2 Кровавых Тотема (касанием/тапом), сняв ускорение орды"),
+    ECLIPSE_FOG("Мгла Затмения", "Туман скрывает правый фланг: Алтарь и Хранитель разгоняют тень!"),
     ASH_STORM_SURVIVE_GATE("Пепельная Буря", "Удержите прочность Врат выше 60% и ловите золотые искры бури"),
+    PORTAL_COMBAT("Порталы Разлома", "Парные порталы переносят заряды и башни через линии разлома!"),
     ACTIVATE_REALITY_PYLONS("Якоря Реальности", "Включите 3 Якоря Реальности для прорыва барьера Абсолюта")
 }
 

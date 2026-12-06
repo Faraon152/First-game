@@ -3,8 +3,11 @@ package com.example.audio
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
+import java.util.Collections
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.exp
@@ -47,6 +50,7 @@ enum class SoundEvent {
 /**
  * Warm, non-blocking procedural PCM synthesizer.
  * Features soft attack/release cosine envelopes, low-pass smoothed noise,
+ * epoch-based immediate stop on level end or app backgrounding,
  * lowered comfortable gains, and multi-variant timbre diversity per event.
  */
 object GameSoundEngine {
@@ -55,14 +59,54 @@ object GameSoundEngine {
     private const val MAX_POLYPHONY = 6
     private val executor = Executors.newFixedThreadPool(4)
     private val activeTracks = AtomicInteger(0)
+    private val playbackEpoch = AtomicLong(0L)
+    private val isAppForeground = AtomicBoolean(true)
+    private val liveAudioTracks = Collections.synchronizedSet(mutableSetOf<AudioTrack>())
 
     @Volatile
     var soundEnabled: Boolean = true
 
     private val lastPlayedMs = mutableMapOf<SoundEvent, Long>()
 
+    fun onAppBackgrounded() {
+        isAppForeground.set(false)
+        stopAllSounds()
+    }
+
+    fun onAppForegrounded() {
+        isAppForeground.set(true)
+    }
+
+    fun isForegroundAudioActive(): Boolean = soundEnabled && isAppForeground.get()
+
+    fun stopAllSounds() {
+        playbackEpoch.incrementAndGet()
+        synchronized(lastPlayedMs) {
+            lastPlayedMs.clear()
+        }
+        val snapshot = synchronized(liveAudioTracks) { liveAudioTracks.toList() }
+        snapshot.forEach { track ->
+            runCatching {
+                if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                    track.pause()
+                }
+                track.flush()
+                track.stop()
+                track.release()
+            }
+            liveAudioTracks.remove(track)
+        }
+    }
+
+    fun stopCombatAndPlayFinish(event: SoundEvent) {
+        stopAllSounds()
+        if (soundEnabled && isAppForeground.get()) {
+            play(event)
+        }
+    }
+
     fun play(event: SoundEvent) {
-        if (!soundEnabled) return
+        if (!soundEnabled || !isAppForeground.get()) return
         val isHighPriority = when (event) {
             SoundEvent.VICTORY, SoundEvent.DEFEAT, SoundEvent.BOSS_SPAWN,
             SoundEvent.BOSS_SPLIT, SoundEvent.NOVA, SoundEvent.OBJECTIVE_COMPLETE,
@@ -87,14 +131,20 @@ object GameSoundEngine {
             lastPlayedMs[event] = now
         }
 
+        val scheduledEpoch = playbackEpoch.get()
         executor.execute {
+            if (!soundEnabled || !isAppForeground.get() || playbackEpoch.get() != scheduledEpoch) {
+                return@execute
+            }
             if (activeTracks.incrementAndGet() > MAX_POLYPHONY + 2) {
                 activeTracks.decrementAndGet()
                 return@execute
             }
             try {
                 val samples = synthesize(event)
-                playPcm(samples)
+                if (soundEnabled && isAppForeground.get() && playbackEpoch.get() == scheduledEpoch) {
+                    playPcm(samples, scheduledEpoch)
+                }
             } catch (_: Throwable) {
                 // Ignore audio errors on headless/test runtimes
             } finally {
@@ -265,7 +315,7 @@ object GameSoundEngine {
         return out
     }
 
-    private fun playPcm(samples: ShortArray) {
+    private fun playPcm(samples: ShortArray, scheduledEpoch: Long) {
         val byteLen = samples.size * 2
         val track = AudioTrack.Builder()
             .setAudioAttributes(
@@ -285,13 +335,35 @@ object GameSoundEngine {
             .setTransferMode(AudioTrack.MODE_STATIC)
             .build()
 
-        track.write(samples, 0, samples.size)
-        track.play()
-        val sleepMs = (samples.size * 1000L / SAMPLE_RATE) + 25L
-        Thread.sleep(sleepMs)
-        runCatching {
-            track.stop()
-            track.release()
+        if (!soundEnabled || !isAppForeground.get() || playbackEpoch.get() != scheduledEpoch) {
+            runCatching { track.release() }
+            return
+        }
+
+        liveAudioTracks.add(track)
+        try {
+            track.write(samples, 0, samples.size)
+            track.play()
+            val totalMs = (samples.size * 1000L / SAMPLE_RATE) + 25L
+            var waited = 0L
+            while (waited < totalMs) {
+                if (!soundEnabled || !isAppForeground.get() || playbackEpoch.get() != scheduledEpoch) {
+                    break
+                }
+                val chunk = (totalMs - waited).coerceAtMost(20L)
+                Thread.sleep(chunk)
+                waited += chunk
+            }
+        } finally {
+            liveAudioTracks.remove(track)
+            runCatching {
+                if (track.playState == AudioTrack.PLAYSTATE_PLAYING) {
+                    track.pause()
+                }
+                track.flush()
+                track.stop()
+                track.release()
+            }
         }
     }
 }

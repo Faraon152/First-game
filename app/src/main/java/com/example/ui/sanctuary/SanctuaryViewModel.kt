@@ -14,6 +14,7 @@ import com.example.data.GAME_SECTORS
 import com.example.data.GameMode
 import com.example.data.GameProgressRepository
 import com.example.data.MAX_DECK_SIZE
+import com.example.data.MINIGAME_SECTORS
 import com.example.data.STORY_STAGES
 import com.example.data.SectorConfig
 import com.example.data.SentrySkin
@@ -165,6 +166,16 @@ class SanctuaryViewModel(
         GameSoundEngine.play(SoundEvent.UI_CLICK)
     }
 
+    fun selectMinigame(minigameId: String) {
+        val current = _storyDeckState.value
+        val validId = MINIGAME_SECTORS.firstOrNull { it.id == minigameId }?.id
+            ?: MINIGAME_SECTORS.first().id
+        val next = current.copy(selectedMinigameId = validId)
+        _storyDeckState.value = next
+        onStoryDeckPersisted(next)
+        GameSoundEngine.play(SoundEvent.UI_CLICK)
+    }
+
     fun toggleDeckCard(cardId: String) {
         val current = _storyDeckState.value
         val isStory = current.mode == GameMode.STORY
@@ -218,6 +229,14 @@ class SanctuaryViewModel(
             dialogue = stage.storyDialogueRu
             val unlocked = DeckCodec.unlockedStoryCardIds(sd.completedStoryStages)
             deckIds = DeckCodec.normalizeDeck(sd.storyDeckIds, unlocked)
+        } else if (sd.mode == GameMode.MINIGAMES) {
+            val minigame = MINIGAME_SECTORS.firstOrNull { it.id == sd.selectedMinigameId }
+                ?: MINIGAME_SECTORS.first()
+            sector = minigame
+            speaker = "Мини-игра Цитадели • ${minigame.difficultyLabelRu}"
+            dialogue = minigame.loreRu
+            val allIds = ALL_DECK_CARDS.map { it.id }.toSet()
+            deckIds = DeckCodec.normalizeDeck(sd.wavesDeckIds, allIds)
         } else {
             sector = _selectedSector.value
             val allIds = ALL_DECK_CARDS.map { it.id }.toSet()
